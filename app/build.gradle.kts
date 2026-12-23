@@ -1,8 +1,19 @@
+// Allow local and CI builds without a Firebase project.
+buildscript {
+    if (file("google-services.json").isFile) {
+        repositories { google(); mavenCentral() }
+        dependencies { classpath("com.google.gms:google-services:4.4.4") }
+    }
+}
+
 plugins {
+    id("com.google.devtools.ksp")
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
+if (file("google-services.json").isFile) apply(plugin = "com.google.gms.google-services")
 
 android {
     namespace = "com.groove.music"
@@ -13,8 +24,8 @@ android {
         applicationId = "com.groove.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 36
-        versionName = "0.31.0"
+        versionCode = 37
+        versionName = "0.32.0"
         val baseUrl = (project.findProperty("GROOVE_BASE_URL") as String?)
             ?: "https://groove.raunak.wtf"
         buildConfigField("String", "GROOVE_BASE_URL", "\"$baseUrl\"")
@@ -54,6 +65,9 @@ android {
 }
 
 dependencies {
+    implementation("androidx.room:room-runtime:2.8.4")
+    ksp("androidx.room:room-compiler:2.8.4")
+    implementation("com.google.firebase:firebase-messaging:24.1.2")
     val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)

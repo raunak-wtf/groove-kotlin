@@ -2,6 +2,8 @@ package com.groove.music.ui
 
 import android.Manifest
 import com.groove.music.ui.screens.OfflineMusic
+import androidx.lifecycle.repeatOnLifecycle
+import com.groove.music.data.ChatPush
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.draw.clip
@@ -93,6 +95,13 @@ fun GrooveRoot() {
     CompositionLocalProvider(LocalGrooveContainer provides container, LocalOffline provides mode.offline) {
         val session by container.session.session.collectAsState()
         val theme by container.settings.theme.collectAsState()
+        LaunchedEffect(session?.token, mode.offline) {
+            if (session != null && !mode.offline) ChatPush.register(context.applicationContext as GrooveApp)
+            if (session == null) {
+                ChatPush.openInbox.value = false
+                context.getSystemService(android.app.NotificationManager::class.java).cancel("chat", 320)
+            }
+        }
         LaunchedEffect(session == null) {
             if (session == null) container.player.clear()
         }
@@ -141,8 +150,25 @@ private fun MainScaffold() {
     val context = LocalContext.current
     val offline = LocalOffline.current
     val navController = rememberNavController()
+    val openInbox by ChatPush.openInbox.collectAsState()
+    LaunchedEffect(openInbox, offline) {
+        if (openInbox && !offline) {
+            navController.navigate("chat") { launchSingleTop = true }
+            ChatPush.openInbox.value = false
+        }
+    }
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
+    val chatLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(chatLifecycle, route) {
+        if (route == "chat" || route == "chat/{id}") {
+            chatLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                ChatPush.inChat = true
+                context.getSystemService(android.app.NotificationManager::class.java).cancel("chat", 320)
+                try { kotlinx.coroutines.awaitCancellation() } finally { ChatPush.inChat = false }
+            }
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val playbackError by remember(container) {
         container.player.state.map { it.error }.distinctUntilChanged()

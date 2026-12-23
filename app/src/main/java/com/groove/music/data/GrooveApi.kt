@@ -309,6 +309,19 @@ class GrooveApi(
             execute(request("/api/chat/contacts?q=${urlEncode(query.trim())}").build()),
         ).contacts
 
+    internal suspend fun registerPush(token: String, session: String) {
+        val body = json.encodeToString(mapOf("token" to token))
+        execute(request("/api/chat/device").header("Authorization", "Bearer $session")
+            .post(body.toRequestBody(jsonMedia)).build())
+    }
+
+    internal suspend fun chatSocketRequest(): Request {
+        val endpoint = "/api/chat/live"
+        val response = execute(request(endpoint).post("{}".toRequestBody(jsonMedia)).build())
+        val ticket = json.parseToJsonElement(response).jsonObject.getValue("ticket").jsonPrimitive.content
+        return request(endpoint).header("X-Groove-Ticket", ticket).build()
+    }
+
     suspend fun chatConversations(): List<ChatConversation> = withContext(Dispatchers.IO) {
         decode<ChatConversationsResponse>(execute(request("/api/chat/conversations").build())).conversations
     }

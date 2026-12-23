@@ -22,7 +22,7 @@ class SessionStore(
 ) {
     private val prefs = context.getSharedPreferences("groove_session", Context.MODE_PRIVATE)
     private val chatKeys = context.getSharedPreferences("private_chats", Context.MODE_PRIVATE)
-    internal val chatCache = LibraryCache(context, ::secretKey, "chat-snapshots")
+    internal val chatCache = ChatCache(context, ::secretKey)
 
     internal fun privateCode(id: String): String? {
         val wrapped = chatKeys.getString(id, null) ?: return null

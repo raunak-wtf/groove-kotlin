@@ -11,6 +11,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.runtime.key
 import kotlinx.coroutines.flow.distinctUntilChanged
+import com.groove.music.data.watchChat
 import android.net.Uri
 import android.os.Environment
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -251,15 +252,10 @@ private fun ChatInbox(onOpenConversation: (String) -> Unit) {
 
     LaunchedEffect(lifecycle, profile, loading, searchQuery.isBlank()) {
         if (loading || profile == null || searchQuery.isNotBlank()) return@LaunchedEffect
-        var first = true
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (first) {
-                first = false
-                delay(5000)
-            }
-            while (isActive) {
+            container.api.watchChat(null, { if (it == 0) 5000L else 12000L }) {
                 load()
-                delay(if (error == null) 5000L else 12000L)
+                error == null
             }
         }
     }
@@ -671,12 +667,20 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
         withContext(Dispatchers.IO) { cache.save("draft/$identity", token, text) }
     }
 
+    var typingEpoch by remember(conversationId) { mutableStateOf(0L) }
+    LaunchedEffect(typingEpoch) {
+        if (typingEpoch > 0) {
+            delay(4200)
+            data = data?.copy(typing = emptyList())
+        }
+    }
+
     suspend fun refresh(full: Boolean = false): Boolean = refreshLock.withLock {
         val before = revision
         val after = if (full) null else lastCursor
         try {
             val fresh = api.chatMessages(conversationId, after)
-            if (revision != before || sending) return@withLock true
+            if (revision != before || sending) return@withLock false
             val messages = if (after == null) fresh.messages
                 else mergeChatMessages(data?.messages.orEmpty(), fresh.messages)
             val previous = data?.messages.orEmpty()
@@ -685,6 +689,7 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
                 if (boundary > 0) older = older + previous.take(boundary)
             }
             data = fresh.copy(messages = messages)
+            if (fresh.typing.isNotEmpty()) typingEpoch++
             lastCursor = fresh.cursor
             reconnecting = false
             val incoming = messages.lastOrNull { it.userId != session?.user?.id }?.id
@@ -713,15 +718,7 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
 
     LaunchedEffect(conversationId, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            var ticks = 0
-            var failures = 0
-            while (isActive) {
-                if (refresh(full = ticks % 8 == 0)) {
-                    failures = 0
-                    ticks++
-                } else failures++
-                delay(chatPollDelay(failures))
-            }
+            api.watchChat(conversationId, { chatPollDelay(it) }) { refresh(full = it) }
         }
     }
 
