@@ -84,6 +84,38 @@ fun LoginScreen() {
     var visible by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf(SignInOptions()) }
     var googleBusy by remember { mutableStateOf(false) }
+    var challenge by remember { mutableStateOf(false) }
+    var code by remember { mutableStateOf("") }
+    var seconds by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(seconds) {
+        if (seconds > 0) {
+            kotlinx.coroutines.delay(1000)
+            seconds--
+        }
+    }
+    fun submit(pin: String) {
+        loading = true
+        error = null
+        notice = null
+        scope.launch {
+            try {
+                container.settings.setBaseUrl(serverUrl)
+                if (signUp) container.api.signUp(name, email, password, pin)
+                else container.api.signIn(email, password, pin)
+            } catch (e: com.groove.music.data.EmailCodeRequired) {
+                challenge = true
+                showServer = false
+                code = ""
+                seconds = 60
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn’t sign in. Try again."
+            } finally {
+                loading = false
+            }
+        }
+    }
     val activity = LocalActivity.current
     val official = SettingsStore.normalizeUrl(serverUrl) == BuildConfig.GROOVE_BASE_URL.trimEnd('/')
     LaunchedEffect(baseUrl) {
@@ -125,10 +157,22 @@ fun LoginScreen() {
             ) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text(
-                        if (signUp) "Create your account" else "Welcome back",
+                        if (challenge) "Check your email" else if (signUp) "Create your account" else "Welcome back",
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    if (challenge) {
+                        Text("Enter the six-digit code sent to ${email.trim()}. It expires in 5 minutes.")
+                        OutlinedTextField(
+                            value = code, onValueChange = { code = it.filter { c -> c in '0'..'9' }.take(6) },
+                            enabled = !loading, label = { Text("Email code") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            shape = RoundedCornerShape(14.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth(),
+                        )
+                        TextButton(enabled = !loading && seconds == 0, onClick = { submit("") }) {
+                            Text(if (seconds > 0) "Resend in ${seconds}s" else "Resend code")
+                        }
+                    } else {
                     val clientId = options.googleServerClientId
                     if (official && baseUrl == SettingsStore.normalizeUrl(serverUrl) && activity != null && !clientId.isNullOrBlank()) {
                         FilledTonalButton(
@@ -157,7 +201,7 @@ fun LoginScreen() {
                         OutlinedTextField(
                             shape = RoundedCornerShape(14.dp),
                             colors = fieldColors,
-                            value = name,
+                            enabled = !loading, value = name,
                             onValueChange = { name = it },
                             label = { Text("Display name") },
                             singleLine = true,
@@ -167,7 +211,7 @@ fun LoginScreen() {
                     OutlinedTextField(
                         shape = RoundedCornerShape(14.dp),
                         colors = fieldColors,
-                        value = email,
+                        enabled = !loading, value = email,
                         onValueChange = { email = it },
                         label = { Text("Email") },
                         singleLine = true,
@@ -177,7 +221,7 @@ fun LoginScreen() {
                     OutlinedTextField(
                         shape = RoundedCornerShape(14.dp),
                         colors = fieldColors,
-                        value = password,
+                        enabled = !loading, value = password,
                         onValueChange = { password = it },
                         label = { Text("Password") },
                         singleLine = true,
@@ -210,6 +254,7 @@ fun LoginScreen() {
                             }
                         }) { Text("Forgot password?") }
                     }
+                    }
                     notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     if (error != null) {
                         Surface(
@@ -235,22 +280,9 @@ fun LoginScreen() {
                                 error = "Use 8–128 characters for your password."
                                 return@Button
                             }
-                            notice = null
-                            loading = true
-                            error = null
-                            scope.launch {
-                                try {
-                                    container.settings.setBaseUrl(serverUrl)
-                                    if (signUp) container.api.signUp(name, email, password)
-                                    else container.api.signIn(email, password)
-                                } catch (e: Exception) {
-                                    error = e.message ?: "Couldn’t sign in. Try again."
-                                } finally {
-                                    loading = false
-                                }
-                            }
+                            submit(if (challenge) code else "")
                         },
-                        enabled = !loading,
+                        enabled = !loading && (!challenge || code.length == 6),
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = GrooveCream,
@@ -262,25 +294,25 @@ fun LoginScreen() {
                             GrooveLoading(Modifier.size(22.dp), color = Color(0xFF241C60))
                         } else {
                             Text(
-                                if (signUp) "Create account" else "Sign in",
+                                if (challenge) "Verify and continue" else if (signUp) "Create account" else "Sign in",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp,
                             )
                         }
                     }
                     TextButton(
-                        onClick = { signUp = !signUp; error = null; notice = null; visible = false },
+                        onClick = { if (challenge) { challenge = false; code = "" } else signUp = !signUp; error = null; notice = null; visible = false },
                         enabled = !loading,
                         modifier = Modifier.align(Alignment.CenterHorizontally),
                     ) {
-                        Text(if (signUp) "Already have an account? Sign in" else "New to Groove? Create an account")
+                        Text(if (challenge) "Back to email" else if (signUp) "Already have an account? Sign in" else "New to Groove? Create an account")
                     }
                 }
             }
             Spacer(Modifier.height(16.dp))
             Text("By continuing you agree to Groove’s terms and, when using YouTube, YouTube’s terms.", style = MaterialTheme.typography.bodySmall)
             LegalLinks()
-            TextButton(onClick = { showServer = !showServer }) {
+            if (!challenge) TextButton(enabled = !loading, onClick = { showServer = !showServer }) {
                 Text(
                     if (showServer) "Hide server settings" else "Server settings",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

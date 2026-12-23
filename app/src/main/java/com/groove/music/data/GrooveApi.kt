@@ -22,6 +22,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.util.concurrent.TimeUnit
 
+class EmailCodeRequired : IOException()
+
 class ApiException(val status: Int, override val message: String) : IOException(message)
 
 /** Adds bearer auth, trusted origin and session invalidation to every request. */
@@ -139,20 +141,25 @@ class GrooveApi(
         }
     }
 
-    suspend fun signIn(email: String, password: String): Session =
-        authenticate("/api/auth/sign-in/email", json.encodeToString(SignInRequest(email.trim(), password)))
+    suspend fun signIn(email: String, password: String, code: String = ""): Session =
+        authenticate("/api/auth/sign-in/email", json.encodeToString(SignInRequest(email.trim(), password)), code)
             ?: throw ApiException(0, "Sign-in didn’t return a session. Try again.")
 
-    suspend fun signUp(name: String, email: String, password: String): Session =
-        authenticate("/api/auth/sign-up/email", json.encodeToString(SignUpRequest(email.trim(), password, name.trim())))
+    suspend fun signUp(name: String, email: String, password: String, code: String = ""): Session =
+        authenticate("/api/auth/sign-up/email", json.encodeToString(SignUpRequest(email.trim(), password, name.trim())), code)
             ?: signIn(email, password)
 
-    private suspend fun authenticate(path: String, body: String): Session? = withContext(Dispatchers.IO) {
-        val req = request(path).post(body.toRequestBody(jsonMedia)).build()
+    private suspend fun authenticate(path: String, body: String, code: String = ""): Session? = withContext(Dispatchers.IO) {
+        val req = request(path).apply {
+            if (code.isNotEmpty()) header("X-Groove-OTP", code)
+        }.post(body.toRequestBody(jsonMedia)).build()
         try {
             client.newCall(req).execute().use { response ->
                 val text = response.body.string()
                 if (!response.isSuccessful) {
+                    if (response.code == 403 && runCatching {
+                        json.parseToJsonElement(text).jsonObject["code"]?.jsonPrimitive?.content == "OTP_REQUIRED"
+                    }.getOrDefault(false)) throw EmailCodeRequired()
                     val message = parseError(text, response.code)
                     if (path.endsWith("/social") && message.contains("link", ignoreCase = true)) {
                         throw ApiException(response.code, "Sign in with your password, then connect Google in Settings.")
@@ -166,7 +173,8 @@ class GrooveApi(
                 sessionStore.save(token, user)
                 Session(token, user)
             }
-        } catch (e: ApiException) { throw e }
+        } catch (e: EmailCodeRequired) { throw e }
+        catch (e: ApiException) { throw e }
         catch (_: IOException) { throw ApiException(0, "Couldn’t reach Groove. Check your connection.") }
     }
 
