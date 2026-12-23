@@ -363,6 +363,14 @@ class GrooveApi(
         ).message
     }
 
+    internal fun markNotificationRead(thread: String, message: String, session: String) {
+        val body = json.encodeToString(mapOf("through" to message))
+        val call = client.newCall(request("/api/chat/conversations/$thread/read")
+            .header("Authorization", "Bearer $session").post(body.toRequestBody(jsonMedia)).build())
+        call.timeout().timeout(7, TimeUnit.SECONDS)
+        call.execute().use { if (!it.isSuccessful) throw IOException("Could not mark as read") }
+    }
+
     suspend fun markChatRead(conversationId: String) {
         execute(request("/api/chat/conversations/$conversationId/read")
             .post("{}".toRequestBody(jsonMedia)).build())

@@ -10,16 +10,14 @@ import com.groove.music.ui.GrooveRoot
 class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        if (intent.action == com.groove.music.data.ChatPush.OPEN)
-            com.groove.music.data.ChatPush.openInbox.value = true
+        com.groove.music.data.ChatPush.handleTap(intent, application as GrooveApp)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null && intent.action == com.groove.music.data.ChatPush.OPEN)
-            com.groove.music.data.ChatPush.openInbox.value = true
+        if (savedInstanceState == null) com.groove.music.data.ChatPush.handleTap(intent, application as GrooveApp)
         setContent { GrooveRoot() }
         if (savedInstanceState == null) {
             com.groove.music.data.UpdateCheckWorker.schedule(applicationContext)

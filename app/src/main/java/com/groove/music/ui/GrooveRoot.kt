@@ -98,8 +98,8 @@ fun GrooveRoot() {
         LaunchedEffect(session?.token, mode.offline) {
             if (session != null && !mode.offline) ChatPush.register(context.applicationContext as GrooveApp)
             if (session == null) {
-                ChatPush.openInbox.value = false
-                context.getSystemService(android.app.NotificationManager::class.java).cancel("chat", 320)
+                ChatPush.openThread.value = null
+                ChatPush.clear(context)
             }
         }
         LaunchedEffect(session == null) {
@@ -150,22 +150,24 @@ private fun MainScaffold() {
     val context = LocalContext.current
     val offline = LocalOffline.current
     val navController = rememberNavController()
-    val openInbox by ChatPush.openInbox.collectAsState()
-    LaunchedEffect(openInbox, offline) {
-        if (openInbox && !offline) {
-            navController.navigate("chat") { launchSingleTop = true }
-            ChatPush.openInbox.value = false
-        }
-    }
+    val openThread by ChatPush.openThread.collectAsState()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
+    val thread = backStack?.arguments?.getString("id")?.takeIf { route == "chat/{id}" }
+    LaunchedEffect(openThread, offline) {
+        val target = openThread ?: return@LaunchedEffect
+        if (!offline) {
+            if (thread != target) navController.navigate("chat/$target") { launchSingleTop = true }
+            ChatPush.openThread.value = null
+        }
+    }
     val chatLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(chatLifecycle, route) {
-        if (route == "chat" || route == "chat/{id}") {
+    LaunchedEffect(chatLifecycle, thread) {
+        if (thread != null) {
             chatLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-                ChatPush.inChat = true
-                context.getSystemService(android.app.NotificationManager::class.java).cancel("chat", 320)
-                try { kotlinx.coroutines.awaitCancellation() } finally { ChatPush.inChat = false }
+                ChatPush.visibleThread = thread
+                ChatPush.clear(context, thread)
+                try { kotlinx.coroutines.awaitCancellation() } finally { ChatPush.visibleThread = null }
             }
         }
     }

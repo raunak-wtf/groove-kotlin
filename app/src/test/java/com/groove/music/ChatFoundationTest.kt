@@ -32,4 +32,18 @@ class ChatFoundationTest {
         assertFalse(acceptPush("a", payload, true))
         assertFalse(acceptPush("a", emptyMap(), false))
     }
+
+    @Test fun privateNotificationSummaries() {
+        val id = "00000000-0000-0000-0000-000000000001"
+        val data = mapOf("thread" to id, "message" to id, "sender" to "Raunak",
+            "stamp" to "100", "content" to "SECRET")
+        fun alert(n: Int) = parseAlert(data + ("unread" to n.toString()))
+        assertNull(alert(0))
+        assertEquals("New message from Raunak", alert(1)?.title)
+        assertEquals("2 messages from Raunak", alert(2)?.title)
+        assertEquals("3 messages from Raunak", alert(3)?.title)
+        assertEquals("4+ messages from Raunak", alert(4)?.title)
+        assertEquals("4+ messages from Raunak", alert(100)?.title)
+        assertNull(parseAlert(data + mapOf("unread" to "1", "thread" to "../bad")))
+    }
 }
