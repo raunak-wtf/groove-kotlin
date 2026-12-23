@@ -1,6 +1,10 @@
 package com.groove.music.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.LocalActivity
+import androidx.compose.runtime.LaunchedEffect
+import com.groove.music.data.chooseGoogleAccount
+import kotlinx.coroutines.CancellationException
 import com.groove.music.data.YouTubeQuality
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -74,6 +78,21 @@ fun SettingsScreen() {
     var serverUrl by remember(baseUrl) { mutableStateOf(baseUrl) }
     val toast = { message: String -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
 
+    val activity = LocalActivity.current
+    var clientId by remember(baseUrl, session?.user?.id) { mutableStateOf<String?>(null) }
+    var linked by remember(session?.user?.id) { mutableStateOf(false) }
+    var linking by remember { mutableStateOf(false) }
+    LaunchedEffect(baseUrl, session?.user?.id, mode.offline) {
+        if (!mode.offline && session != null && baseUrl == BuildConfig.GROOVE_BASE_URL.trimEnd('/')) {
+            try {
+                val id = container.api.signInOptions().googleServerClientId
+                if (id != null) linked = container.api.googleLinked()
+                clientId = id
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { clientId = null }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -115,10 +134,28 @@ fun SettingsScreen() {
                         )
                     }
                 }
+                val googleId = clientId
+                if (googleId != null && activity != null) {
+                    if (linked) Text("Google connected", style = MaterialTheme.typography.labelLarge)
+                    else TextButton(enabled = !linking, onClick = {
+                        linking = true
+                        scope.launch {
+                            try {
+                                if (container.api.chooseGoogleAccount(activity, googleId, link = true)) {
+                                    linked = true
+                                    toast("Google connected")
+                                }
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { toast("Couldn’t connect Google. Choose the same email as your Groove account.") }
+                            finally { linking = false }
+                        }
+                    }) { Text(if (linking) "Connecting…" else "Connect Google") }
+                }
                 Spacer(Modifier.height(12.dp))
                 Surface(
                     onClick = {
                         scope.launch {
+                            com.groove.music.data.clearGoogleSession(context)
                             container.api.signOut()
                             player.clear()
                         }

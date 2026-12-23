@@ -44,7 +44,7 @@ class GrooveInterceptor(private val sessionStore: SessionStore) : Interceptor {
         val path = original.url.encodedPath
         if (response.code == 401 && token != null && token == sessionStore.token() &&
             builder.build().header("Authorization") == "Bearer $token" &&
-            !path.contains("/api/auth/sign-")
+            !path.contains("/api/auth/sign-") && path != "/api/auth/link-social"
         ) {
             sessionStore.clear()
         }
@@ -105,54 +105,69 @@ class GrooveApi(
 
     private inline fun <reified T> decode(body: String): T = json.decodeFromString<T>(body)
 
-    suspend fun signIn(email: String, password: String): Session = withContext(Dispatchers.IO) {
-        val body = json.encodeToString(SignInRequest(email.trim(), password))
-        val request = request("/api/auth/sign-in/email")
-            .post(body.toRequestBody(jsonMedia))
-            .build()
-        try {
-            client.newCall(request).execute().use { response ->
-                val text = response.body.string()
-                if (!response.isSuccessful) throw ApiException(response.code, parseError(text, response.code))
-                val token = response.header("set-auth-token")
-                    ?: runCatching { json.parseToJsonElement(text).jsonObject["token"]?.jsonPrimitive?.contentOrNull }.getOrNull()
-                    ?: throw ApiException(response.code, "Sign in didn’t return a session token")
-                val parsed = runCatching { decode<AuthResponse>(text) }.getOrNull()
-                val user = parsed?.user ?: fetchMe(token)
-                sessionStore.save(token, user)
-                return@withContext Session(token, user)
-            }
-        } catch (e: ApiException) {
-            throw e
-        } catch (e: IOException) {
-            throw ApiException(0, e.message ?: "Couldn’t reach Groove. Check your connection.")
+    internal suspend fun signInOptions(): SignInOptions =
+        decode(execute(request("/api/auth-options").build()))
+
+    internal suspend fun requestPasswordReset(email: String) {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("email", email.trim())
+            put("redirectTo", "$baseUrl/reset-password")
+        }
+        execute(request("/api/auth/request-password-reset").post(body.toString().toRequestBody(jsonMedia)).build())
+    }
+
+    internal suspend fun googleLinked(): Boolean =
+        decode<List<LinkedProvider>>(execute(request("/api/auth/list-accounts").build()))
+            .any { it.providerId == "google" }
+
+    internal suspend fun submitGoogle(idToken: String, nonce: String, link: Boolean) {
+        require(baseUrl == com.groove.music.BuildConfig.GROOVE_BASE_URL.trimEnd('/')) {
+            "Use the official Groove server for Google sign-in."
+        }
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("provider", "google")
+            put("idToken", kotlinx.serialization.json.buildJsonObject {
+                put("token", idToken)
+                put("nonce", nonce)
+            })
+        }
+        if (link) {
+            execute(request("/api/auth/link-social").post(body.toString().toRequestBody(jsonMedia)).build())
+        } else {
+            authenticate("/api/auth/sign-in/social", body.toString())
+                ?: throw ApiException(0, "Google didn’t return a session. Try again.")
         }
     }
 
-    suspend fun signUp(name: String, email: String, password: String): Session {
-        val body = json.encodeToString(SignUpRequest(email.trim(), password, name.trim()))
-        val request = request("/api/auth/sign-up/email")
-            .post(body.toRequestBody(jsonMedia))
-            .build()
+    suspend fun signIn(email: String, password: String): Session =
+        authenticate("/api/auth/sign-in/email", json.encodeToString(SignInRequest(email.trim(), password)))
+            ?: throw ApiException(0, "Sign-in didn’t return a session. Try again.")
+
+    suspend fun signUp(name: String, email: String, password: String): Session =
+        authenticate("/api/auth/sign-up/email", json.encodeToString(SignUpRequest(email.trim(), password, name.trim())))
+            ?: signIn(email, password)
+
+    private suspend fun authenticate(path: String, body: String): Session? = withContext(Dispatchers.IO) {
+        val req = request(path).post(body.toRequestBody(jsonMedia)).build()
         try {
-            client.newCall(request).execute().use { response ->
+            client.newCall(req).execute().use { response ->
                 val text = response.body.string()
-                if (!response.isSuccessful) throw ApiException(response.code, parseError(text, response.code))
-                val token = response.header("set-auth-token")
-                    ?: runCatching { json.parseToJsonElement(text).jsonObject["token"]?.jsonPrimitive?.contentOrNull }.getOrNull()
-                if (token != null) {
-                    val parsed = runCatching { decode<AuthResponse>(text) }.getOrNull()
-                    val user = parsed?.user ?: fetchMe(token)
-                    sessionStore.save(token, user)
-                    return Session(token, user)
+                if (!response.isSuccessful) {
+                    val message = parseError(text, response.code)
+                    if (path.endsWith("/social") && message.contains("link", ignoreCase = true)) {
+                        throw ApiException(response.code, "Sign in with your password, then connect Google in Settings.")
+                    }
+                    throw ApiException(response.code, message)
                 }
+                val parsed = runCatching { decode<AuthResponse>(text) }.getOrNull()
+                val token = response.header("set-auth-token")?.takeIf { it.isNotBlank() }
+                    ?: parsed?.token?.takeIf { it.isNotBlank() } ?: return@withContext null
+                val user = parsed?.user ?: fetchMe(token)
+                sessionStore.save(token, user)
+                Session(token, user)
             }
-        } catch (e: ApiException) {
-            throw e
-        } catch (e: IOException) {
-            throw ApiException(0, e.message ?: "Couldn’t reach Groove. Check your connection.")
-        }
-        return signIn(email, password)
+        } catch (e: ApiException) { throw e }
+        catch (_: IOException) { throw ApiException(0, "Couldn’t reach Groove. Check your connection.") }
     }
 
     private suspend fun fetchMe(tokenOverride: String? = null): User {

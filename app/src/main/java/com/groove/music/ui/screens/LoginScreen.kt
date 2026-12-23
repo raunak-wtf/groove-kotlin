@@ -20,6 +20,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.activity.compose.LocalActivity
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.input.VisualTransformation
+import com.groove.music.data.SettingsStore
+import com.groove.music.data.SignInOptions
+import com.groove.music.data.chooseGoogleAccount
+import com.groove.music.BuildConfig
+import kotlinx.coroutines.CancellationException
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -61,13 +73,24 @@ fun LoginScreen() {
     )
     val baseUrl by container.settings.baseUrl.collectAsState()
     var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
     var signUp by rememberSaveable { mutableStateOf(false) }
     var serverUrl by remember(baseUrl) { mutableStateOf(baseUrl) }
     var showServer by rememberSaveable { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var visible by remember { mutableStateOf(false) }
+    var options by remember { mutableStateOf(SignInOptions()) }
+    var googleBusy by remember { mutableStateOf(false) }
+    val activity = LocalActivity.current
+    val official = SettingsStore.normalizeUrl(serverUrl) == BuildConfig.GROOVE_BASE_URL.trimEnd('/')
+    LaunchedEffect(baseUrl) {
+        options = try { container.api.signInOptions() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { SignInOptions() }
+    }
 
     Box(
         modifier = Modifier
@@ -106,6 +129,30 @@ fun LoginScreen() {
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    val clientId = options.googleServerClientId
+                    if (official && baseUrl == SettingsStore.normalizeUrl(serverUrl) && activity != null && !clientId.isNullOrBlank()) {
+                        FilledTonalButton(
+                            enabled = !loading,
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                            onClick = {
+                                loading = true
+                                googleBusy = true
+                                error = null
+                                notice = null
+                                scope.launch {
+                                    try { container.api.chooseGoogleAccount(activity, clientId) }
+                                    catch (e: CancellationException) { throw e }
+                                    catch (e: Exception) { error = e.message ?: "Google sign-in failed. Try again." }
+                                    finally { loading = false; googleBusy = false }
+                                }
+                            },
+                        ) {
+                            if (googleBusy) GrooveLoading(Modifier.size(20.dp))
+                            else Text("Continue with Google", fontWeight = FontWeight.Bold)
+                        }
+                        Text("or use your email", Modifier.align(Alignment.CenterHorizontally),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (signUp) {
                         OutlinedTextField(
                             shape = RoundedCornerShape(14.dp),
@@ -134,10 +181,36 @@ fun LoginScreen() {
                         onValueChange = { password = it },
                         label = { Text("Password") },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton({ visible = !visible }) {
+                                Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    if (visible) "Hide password" else "Show password")
+                            }
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (!signUp && options.email && baseUrl == SettingsStore.normalizeUrl(serverUrl)) {
+                        TextButton(enabled = !loading, onClick = {
+                            error = null
+                            notice = null
+                            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
+                                error = "Enter your email address first."
+                            } else {
+                                loading = true
+                                scope.launch {
+                                    try {
+                                        container.api.requestPasswordReset(email)
+                                        notice = "If this account exists, check your inbox for a reset link."
+                                    } catch (e: CancellationException) { throw e }
+                                    catch (_: Exception) { error = "Couldn’t request a reset. Try again later." }
+                                    finally { loading = false }
+                                }
+                            }
+                        }) { Text("Forgot password?") }
+                    }
+                    notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     if (error != null) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -158,6 +231,11 @@ fun LoginScreen() {
                                 error = "Fill in all fields to continue."
                                 return@Button
                             }
+                            if (signUp && password.length !in 8..128) {
+                                error = "Use 8–128 characters for your password."
+                                return@Button
+                            }
+                            notice = null
                             loading = true
                             error = null
                             scope.launch {
@@ -180,7 +258,7 @@ fun LoginScreen() {
                         ),
                         modifier = Modifier.fillMaxWidth().height(54.dp),
                     ) {
-                        if (loading) {
+                        if (loading && !googleBusy) {
                             GrooveLoading(Modifier.size(22.dp), color = Color(0xFF241C60))
                         } else {
                             Text(
@@ -191,7 +269,7 @@ fun LoginScreen() {
                         }
                     }
                     TextButton(
-                        onClick = { signUp = !signUp; error = null },
+                        onClick = { signUp = !signUp; error = null; notice = null; visible = false },
                         enabled = !loading,
                         modifier = Modifier.align(Alignment.CenterHorizontally),
                     ) {
@@ -219,6 +297,7 @@ fun LoginScreen() {
                             shape = RoundedCornerShape(14.dp),
                             colors = fieldColors,
                             value = serverUrl,
+                            enabled = !loading,
                             onValueChange = { serverUrl = it },
                             label = { Text("Groove server URL") },
                             singleLine = true,
