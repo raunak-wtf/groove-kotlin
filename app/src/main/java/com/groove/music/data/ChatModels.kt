@@ -8,6 +8,8 @@ data class ChatUser(
     val name: String,
     val username: String? = null,
     val image: String? = null,
+    val online: Boolean = false,
+    val lastSeen: String? = null,
 )
 
 @Serializable
@@ -56,6 +58,10 @@ data class ChatMessage(
     val createdAt: String = "",
     @kotlinx.serialization.Transient val encrypted: Boolean = false,
     val reactions: List<ChatReaction> = emptyList(),
+    val editedAt: String? = null,
+    val forwarded: Boolean = false,
+    val pinned: Boolean = false,
+    val saved: Boolean = false,
 )
 
 @Serializable
@@ -157,3 +163,34 @@ internal fun chatHandleError(handle: String): String? = when {
     handle in reservedHandles -> "This username is reserved."
     else -> null
 }
+
+@Serializable
+internal data class MessageAction(
+    val action: String,
+    val ids: List<String>,
+    val target: String? = null,
+    val content: String? = null,
+)
+
+internal fun ChatMessage.afterAction(request: MessageAction): ChatMessage? {
+    val affected = id in request.ids
+    val quoted = replyToId in request.ids
+    return when (request.action) {
+        "save", "unsave" -> if (affected) copy(saved = request.action == "save") else this
+        "pin", "unpin" -> if (affected) copy(pinned = request.action == "pin") else this
+        "edit" -> copy(
+            content = if (affected) request.content.orEmpty() else content,
+            editedAt = if (affected) "edited" else editedAt,
+            replyTo = if (quoted) replyTo?.copy(content = request.content.orEmpty()) else replyTo,
+        )
+        "hide", "delete" -> when {
+            affected -> null
+            quoted -> copy(replyTo = null)
+            else -> this
+        }
+        else -> this
+    }
+}
+
+@Serializable
+internal data class ChatMarks(val messages: List<ChatMessage>)

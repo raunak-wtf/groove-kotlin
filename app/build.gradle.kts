@@ -24,8 +24,8 @@ android {
         applicationId = "com.groove.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 38
-        versionName = "0.32.1"
+        versionCode = 39
+        versionName = "0.33.0"
         val baseUrl = (project.findProperty("GROOVE_BASE_URL") as String?)
             ?: "https://groove.raunak.wtf"
         buildConfigField("String", "GROOVE_BASE_URL", "\"$baseUrl\"")

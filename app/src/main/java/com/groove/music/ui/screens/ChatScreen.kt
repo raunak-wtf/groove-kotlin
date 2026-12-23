@@ -7,6 +7,7 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.runtime.key
@@ -17,6 +18,8 @@ import android.os.Environment
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -166,6 +169,8 @@ private fun ChatInbox(onOpenConversation: (String) -> Unit) {
     val owner = session?.user?.id ?: return
     val token = session?.token ?: return
     val inbox = "inbox/$owner"
+    var showSaved by remember { mutableStateOf(false) }
+    if (showSaved) MessageMarks(owner, open = onOpenConversation) { showSaved = false }
     val pins = LocalContext.current.getSharedPreferences("chat-pins", 0)
     var pinned by remember(owner) { mutableStateOf(pins.getStringSet(owner, emptySet()).orEmpty().toSet()) }
     suspend fun rememberProfile(value: ChatProfile?) = withContext(Dispatchers.IO) {
@@ -237,7 +242,7 @@ private fun ChatInbox(onOpenConversation: (String) -> Unit) {
         }
         withContext(Dispatchers.IO) {
             cache.read(inbox, token)?.let { runCatching { container.json.decodeFromString(ChatConversationsResponse.serializer(), it) }.getOrNull() }
-        }?.let { conversations = it.conversations }
+        }?.let { conversations = it.conversations.map { c -> c.copy(user = c.user.copy(online = false)) } }
         if (profile != null) {
             kotlinx.coroutines.coroutineScope {
                 launch { loadProfile() }
@@ -283,6 +288,9 @@ private fun ChatInbox(onOpenConversation: (String) -> Unit) {
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.weight(1f),
             )
+            if (profile != null && !editing) IconButton(onClick = { showSaved = true }) {
+                Icon(Icons.Rounded.Bookmark, "Saved messages")
+            }
             profile?.let { current ->
                 if (!editing) TextButton(onClick = { editing = true }, enabled = profileLoaded || !loading,
                     modifier = Modifier.widthIn(max = 190.dp)) {
@@ -513,6 +521,8 @@ private fun ConversationRow(
                         )
                     }
                 }
+                if (conversation.user.online) Text("● Online", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary)
                 val last = conversation.lastMessage
                 Text(
                     when {
@@ -621,6 +631,17 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
     val owner = session?.user?.id ?: return
     val token = session?.token ?: return
     val identity = "$owner/$conversationId"
+    var showPins by remember(identity) { mutableStateOf(false) }
+    var picked by remember(identity) { mutableStateOf(emptySet<String>()) }
+    var action by remember(identity) { mutableStateOf<String?>(null) }
+    fun toggle(id: String) {
+        picked = when {
+            id in picked -> picked - id
+            picked.size < 50 -> picked + id
+            else -> { error = "Select up to 50 messages"; picked }
+        }
+    }
+    androidx.activity.compose.BackHandler(picked.isNotEmpty()) { picked = emptySet() }
     val cache = container.session.chatCache
     var code by remember(identity) { mutableStateOf<String?>(null) }
     var initialized by remember(identity) { mutableStateOf(false) }
@@ -630,6 +651,9 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
     var filter by remember { mutableStateOf("") }
     val secret = remember(code) { code?.let(::PrivateChat) }
     var older by remember(identity) { mutableStateOf(emptyList<ChatMessage>()) }
+    val chosen = remember(older, data?.messages, picked) {
+        (older + data?.messages.orEmpty()).filter { it.id in picked }.distinctBy { it.id }
+    }
     val privateSample = remember(data?.messages, older) {
         data?.messages?.lastOrNull { it.content.startsWith(PRIVATE_PREFIX) }
             ?: older.lastOrNull { it.content.startsWith(PRIVATE_PREFIX) }
@@ -650,7 +674,7 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
                 runCatching { container.json.decodeFromString(ChatMessagesResponse.serializer(), it) }.getOrNull()
             }
         }
-        if (data == null && snapshot != null) data = snapshot
+        if (data == null && snapshot != null) data = snapshot.copy(conversation = snapshot.conversation.copy(user = snapshot.conversation.user.copy(online = false)))
         val draft = withContext(Dispatchers.IO) { cache.read("draft/$identity", token) }
         if (text.isEmpty() && draft != null) text = draft
     }
@@ -820,9 +844,16 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
                     )
                 }
                 val typing = data?.typing.orEmpty()
+                val peer = data?.conversation?.user
+                val presence = when {
+                    peer?.online == true -> "Online"
+                    peer?.lastSeen != null -> "Last seen ${chatDay(peer.lastSeen).lowercase()} at ${chatClock(peer.lastSeen)}"
+                    else -> null
+                }
                 Text(
                     when {
                         reconnecting -> "Reconnecting…"
+                        typing.isEmpty() && presence != null -> if (secret != null) "🔒 $presence" else presence
                         typing.isEmpty() && secret != null -> "Private · Encrypted outgoing"
                         typing.isEmpty() -> "Direct message"
                         typing.size == 1 -> "${typing.first().name} is typing…"
@@ -838,11 +869,31 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
             IconButton(enabled = !uploading && !sending && attachment == null, onClick = { showKey = true }) {
                 Icon(if (secret == null) Icons.Rounded.LockOpen else Icons.Rounded.Lock, "Private chat key")
             }
+            IconButton(onClick = { showPins = true }) {
+                Icon(Icons.Rounded.PushPin, "Pinned messages")
+            }
             IconButton(onClick = { confirmDelete = true }) {
                 Icon(Icons.Rounded.Delete, contentDescription = "Delete chat")
             }
         }
 
+        if (showPins) MessageMarks(owner, thread = conversationId, removed = { id ->
+            val request = MessageAction("unpin", listOf(id))
+            older = older.mapNotNull { it.afterAction(request) }
+            data = data?.let { it.copy(messages = it.messages.mapNotNull { m -> m.afterAction(request) }) }
+        }) { showPins = false }
+        if (picked.isNotEmpty()) {
+            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { picked = emptySet() }) { Icon(Icons.Rounded.Close, "Clear selection") }
+                    Text("${picked.size} selected", Modifier.weight(1f))
+                    if (chosen.size == picked.size && chosen.none { it.content.startsWith(PRIVATE_PREFIX) })
+                        TextButton(onClick = { action = "forward" }) { Text("Forward") }
+                    IconButton(onClick = { action = "delete" }) { Icon(Icons.Rounded.Delete, "Delete selected") }
+                }
+            }
+        }
         if (finding) OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             placeholder = { Text("Search recent messages and files") }, singleLine = true)
         if (privateHistory && secret == null) TextButton(onClick = { showKey = true }) { Text("Enter your private key to reply") }
@@ -912,7 +963,13 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
                                     isMine = message.userId == owner,
                                     read = chatRead(message.createdAt, data?.peerReadAt),
                                     onReply = { if (message != pending) replyTo = message },
-                                    onOptions = { if (message != pending) selected = message },
+                                    pickingMessages = picked.isNotEmpty(),
+                                    checked = message.id in picked,
+                                    onOptions = {
+                                        if (message != pending) {
+                                            if (picked.isEmpty()) selected = message else toggle(message.id)
+                                        }
+                                    },
                                     onOpenAttachment = { viewer = message.attachment },
                                 )
                             }
@@ -1084,6 +1141,24 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
         )
     }
 
+    suspend fun performAction(request: MessageAction) {
+            api.applyMessageAction(conversationId, request)
+            revision++
+            older = older.mapNotNull { it.afterAction(request) }
+            data = data?.let { it.copy(messages = it.messages.mapNotNull { m -> m.afterAction(request) }) }
+            replyTo = replyTo?.afterAction(request)
+            action = null
+            picked = emptySet()
+            if (request.action == "forward") android.widget.Toast.makeText(context, "Forwarded", android.widget.Toast.LENGTH_SHORT).show()
+            else scope.launch { refresh(full = true) }
+    }
+    action?.let { mode ->
+        MessageActionDialog(mode, chosen, owner, conversationId, onDismiss = {
+            action = null
+            if (picked.size == 1) picked = emptySet()
+        }) { performAction(it) }
+    }
+
     selected?.let { message ->
         MessageOptionsSheet(
             message = message,
@@ -1110,17 +1185,27 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
                     selected = null
                 }
             },
-            onDelete = {
-                scope.launch {
-                    runCatching { api.deleteChatMessage(message.id) }
-                        .onSuccess {
-                            revision++
-                            val currentMessages = data?.messages ?: emptyList()
-                            older = older.filterNot { it.id == message.id }
-                            data = data?.copy(messages = currentMessages.filterNot { it.id == message.id })
-                        }
-                        .onFailure { error = it.message ?: "Couldn’t delete message" }
-                    selected = null
+            canTransform = (older + data?.messages.orEmpty()).any {
+                it.id == message.id && !it.content.startsWith(PRIVATE_PREFIX)
+            },
+            onAction = { mode ->
+                selected = null
+                if (mode in listOf("pin", "unpin", "save", "unsave")) {
+                    scope.launch {
+                        try {
+                            performAction(MessageAction(mode, listOf(message.id)))
+                            android.widget.Toast.makeText(context, when (mode) {
+                                "pin" -> "Pinned for both people"
+                                "unpin" -> "Unpinned"
+                                "save" -> "Added to saved messages"
+                                else -> "Removed from saved messages"
+                            }, android.widget.Toast.LENGTH_SHORT).show()
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { error = e.message ?: "Couldn’t update message" }
+                    }
+                } else {
+                    picked = setOf(message.id)
+                    if (mode != "select") action = mode
                 }
             },
         )
@@ -1145,12 +1230,14 @@ private fun MessageRow(
     isMine: Boolean,
     read: Boolean,
     onReply: () -> Unit,
+    pickingMessages: Boolean,
+    checked: Boolean,
     onOptions: () -> Unit,
     onOpenAttachment: () -> Unit,
 ) {
     var drag by remember { mutableStateOf(0f) }
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().background(if (checked) MaterialTheme.colorScheme.primary.copy(alpha = .2f) else Color.Transparent, RoundedCornerShape(16.dp)),
         horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
     ) {
         Column(
@@ -1188,11 +1275,12 @@ private fun MessageRow(
                         )
                     }
                     .combinedClickable(
-                        onClick = { if (message.attachment != null) onOpenAttachment() },
+                        onClick = { if (pickingMessages) onOptions() else if (message.attachment != null) onOpenAttachment() },
                         onLongClick = onOptions,
                     ),
             ) {
                 Column(Modifier.padding(10.dp)) {
+                    if (message.forwarded) Text("Forwarded", style = MaterialTheme.typography.labelSmall)
                     message.replyTo?.let { reply ->
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -1230,7 +1318,7 @@ private fun MessageRow(
                     }
                     Text(
                         (if (message.encrypted) "🔒 " else "") + if (message.id == "pending") "Sending…" else
-                            chatClock(message.createdAt) + when { !isMine -> ""; read -> "  ✓✓"; else -> "  ✓" },
+                            (if (message.editedAt != null) "Edited · " else "") + chatClock(message.createdAt) + when { !isMine -> ""; read -> "  ✓✓"; else -> "  ✓" },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f)
                         else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1324,11 +1412,12 @@ private fun MessageOptionsSheet(
     onDismiss: () -> Unit,
     onReply: () -> Unit,
     onReact: (String) -> Unit,
-    onDelete: () -> Unit,
+    canTransform: Boolean,
+    onAction: (String) -> Unit,
 ) {
     val clipboard = LocalClipboardManager.current
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
             Text(
                 "Reactions",
                 style = MaterialTheme.typography.titleSmall,
@@ -1359,12 +1448,16 @@ private fun MessageOptionsSheet(
                     onDismiss()
                 }
             }
-            if (isMine) {
-                OptionRow(Icons.Rounded.Delete, "Delete message") {
-                    onDismiss()
-                    onDelete()
-                }
+            OptionRow(Icons.Rounded.Bookmark, if (message.saved) "Remove from saved" else "Save message") {
+                onAction(if (message.saved) "unsave" else "save")
             }
+            OptionRow(Icons.Rounded.PushPin, if (message.pinned) "Unpin for both" else "Pin for both") {
+                onAction(if (message.pinned) "unpin" else "pin")
+            }
+            if (isMine && canTransform) OptionRow(Icons.Rounded.Edit, "Edit message") { onAction("edit") }
+            if (canTransform) OptionRow(Icons.AutoMirrored.Rounded.Send, "Forward") { onAction("forward") }
+            OptionRow(Icons.Rounded.ContentCopy, "Select messages") { onAction("select") }
+            OptionRow(Icons.Rounded.Delete, "Delete…") { onAction("delete") }
         }
     }
 }

@@ -387,6 +387,16 @@ class GrooveApi(
             .post(body.toRequestBody(jsonMedia)).build()))
     }
 
+    internal suspend fun messageMarks(thread: String?, offset: Int): List<ChatMessage> {
+        val path = "/api/chat/marks?offset=$offset" + (thread?.let { "&thread=$it" } ?: "")
+        return decode<ChatMarks>(execute(request(path).build())).messages
+    }
+
+    internal suspend fun applyMessageAction(thread: String, action: MessageAction) {
+        execute(request("/api/chat/conversations/$thread/actions")
+            .post(json.encodeToString(action).toRequestBody(jsonMedia)).build())
+    }
+
     suspend fun deleteChatMessage(messageId: String) {
         execute(request("/api/chat/messages/$messageId").delete().build())
     }
