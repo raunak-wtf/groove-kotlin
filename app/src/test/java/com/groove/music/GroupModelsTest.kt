@@ -7,6 +7,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GroupModelsTest {
+    @Test fun timestampsAcrossServerVersions() {
+        val instant = java.time.Instant.parse("2026-12-23T11:54:19.571906Z")
+        assertEquals(instant, chatInstant("2026-12-23 11:54:19.571906+00"))
+        assertEquals(instant, chatInstant("2026-12-23 17:24:19.571906+05:30"))
+        assertEquals(instant, chatInstant(instant.toString()))
+        assertNull(chatInstant("invalid"))
+        assertNull(chatInstant(""))
+    }
+
     @Test fun readGroupAndReplaceVote() {
         val state = Json.decodeFromString<GroupState>("""{
           "title":"Club",

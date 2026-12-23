@@ -158,7 +158,7 @@ private fun GroupPage(uid:String, id:String?, open:(String)->Unit, back:()->Unit
                                         Text((if(post.choice==index) "✓ " else "")+label+" · "+(post.votes?.getOrNull(index) ?: 0))
                                     }
                                 }
-                                Text(remember(post.createdAt) { java.time.Instant.parse(post.createdAt).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("d MMM · HH:mm")) },style=MaterialTheme.typography.labelSmall)
+                                Text(remember(post.createdAt) { chatInstant(post.createdAt)?.atZone(java.time.ZoneId.systemDefault())?.format(java.time.format.DateTimeFormatter.ofPattern("d MMM · HH:mm")).orEmpty() },style=MaterialTheme.typography.labelSmall)
                             }
                         }
                     }

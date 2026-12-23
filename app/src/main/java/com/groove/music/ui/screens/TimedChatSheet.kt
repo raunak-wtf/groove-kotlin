@@ -43,8 +43,8 @@ internal fun TimedChatSheet(
     }
     LaunchedEffect(thread) { reload() }
     LaunchedEffect(scheduled) {
-        val next = scheduled?.firstOrNull() ?: return@LaunchedEffect
-        delay((Instant.parse(next.createdAt).toEpochMilli() - System.currentTimeMillis() + 1500).coerceAtLeast(2000))
+        val next = scheduled?.firstNotNullOfOrNull { chatInstant(it.createdAt) } ?: return@LaunchedEffect
+        delay((next.toEpochMilli() - System.currentTimeMillis() + 1500).coerceAtLeast(2000))
         reload()
     }
     fun runAction(block: suspend () -> Unit) {
@@ -111,7 +111,7 @@ internal fun TimedChatSheet(
             items(scheduled.orEmpty(), key = { it.id }) { message ->
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceVariant) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                        Text(formatter.format(Instant.parse(message.createdAt)) +
+                        Text((chatInstant(message.createdAt)?.let(formatter::format) ?: "Time unavailable") +
                             if (message.lifetime > 0) " · expires after ${durations[message.lifetime]}" else "",
                             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         Text(message.content, maxLines = 4)

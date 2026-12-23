@@ -148,7 +148,7 @@ internal fun chatPollDelay(failures: Int): Long =
     if (failures <= 0) 900L else 1500L shl (failures - 1).coerceAtMost(3)
 
 internal fun chatRead(createdAt: String, readAt: String?): Boolean =
-    readAt != null && runCatching { !java.time.Instant.parse(createdAt).isAfter(java.time.Instant.parse(readAt)) }.getOrDefault(false)
+    readAt != null && chatInstant(createdAt)?.let { created -> chatInstant(readAt)?.let { !created.isAfter(it) } } == true
 
 @Serializable
 data class ChatOpened(val id: String)
@@ -208,3 +208,12 @@ internal fun ChatMessagesResponse.forCache() = copy(
     messages = messages.filter { it.expiresAt == null },
     typing = emptyList(),
 )
+
+// Older servers returned PostgreSQL timestamps with a space and a short offset.
+internal fun chatInstant(value: String): java.time.Instant? = runCatching {
+    val normalized = if (value.getOrNull(10) == ' ') {
+        val iso = value.replaceFirst(' ', 'T')
+        if (iso.getOrNull(iso.length - 3) in listOf('+', '-')) iso + ":00" else iso
+    } else value
+    java.time.OffsetDateTime.parse(normalized).toInstant()
+}.getOrNull()
