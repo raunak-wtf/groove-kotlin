@@ -343,7 +343,7 @@ class GrooveApi(
             if (before != null) append("?before=${urlEncode(before)}")
             if (!after.isNullOrBlank()) append("?after=${urlEncode(after)}")
         }
-        decode<ChatMessagesResponse>(execute(request(path).build()))
+        decode<ChatMessagesResponse>(execute(request(path).header("X-Groove-Expiry", "1").build()))
     }
 
     suspend fun deleteChatConversation(conversationId: String) {
@@ -385,6 +385,18 @@ class GrooveApi(
         val body = json.encodeToString(ChatReactionRequest(emoji))
         return decode(execute(request("/api/chat/messages/$messageId/reactions")
             .post(body.toRequestBody(jsonMedia)).build()))
+    }
+
+    internal suspend fun scheduledMessages(thread: String): List<ChatMessage> =
+        decode<ChatMarks>(execute(request("/api/chat/conversations/$thread/timed").build())).messages
+
+    internal suspend fun cancelScheduled(thread: String, id: String) {
+        execute(request("/api/chat/conversations/$thread/timed?message=$id").delete().build())
+    }
+
+    internal suspend fun sendTimed(thread: String, timed: TimedRequest) {
+        execute(request("/api/chat/conversations/$thread/timed")
+            .post(json.encodeToString(timed).toRequestBody(jsonMedia)).build())
     }
 
     internal suspend fun messageMarks(thread: String?, offset: Int): List<ChatMessage> {

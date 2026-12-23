@@ -62,6 +62,8 @@ data class ChatMessage(
     val forwarded: Boolean = false,
     val pinned: Boolean = false,
     val saved: Boolean = false,
+    val expiresAt: String? = null,
+    val lifetime: Int = 0,
 )
 
 @Serializable
@@ -194,3 +196,15 @@ internal fun ChatMessage.afterAction(request: MessageAction): ChatMessage? {
 
 @Serializable
 internal data class ChatMarks(val messages: List<ChatMessage>)
+
+@Serializable
+internal data class TimedRequest(val content: String, val sendAt: Long?, val lifetime: Int)
+
+internal fun ChatMessage.expiryMillis(): Long? = expiresAt?.let {
+    runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrDefault(0L)
+}
+
+internal fun ChatMessagesResponse.forCache() = copy(
+    messages = messages.filter { it.expiresAt == null },
+    typing = emptyList(),
+)

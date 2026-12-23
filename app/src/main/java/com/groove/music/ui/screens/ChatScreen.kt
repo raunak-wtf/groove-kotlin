@@ -7,6 +7,7 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -631,6 +632,7 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
     val owner = session?.user?.id ?: return
     val token = session?.token ?: return
     val identity = "$owner/$conversationId"
+    var showTiming by remember(identity) { mutableStateOf(false) }
     var showPins by remember(identity) { mutableStateOf(false) }
     var picked by remember(identity) { mutableStateOf(emptySet<String>()) }
     var action by remember(identity) { mutableStateOf<String?>(null) }
@@ -682,7 +684,7 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
         val snapshot = data ?: return@LaunchedEffect
         delay(150)
         withContext(Dispatchers.IO) {
-            cache.save("dm/$identity", token, container.json.encodeToString(ChatMessagesResponse.serializer(), snapshot.copy(typing = emptyList())))
+            cache.save("dm/$identity", token, container.json.encodeToString(ChatMessagesResponse.serializer(), snapshot.forCache()))
         }
     }
     LaunchedEffect(text, identity) {
@@ -877,6 +879,18 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
             }
         }
 
+        if (showTiming) TimedChatSheet(conversationId, owner, text, secret,
+            canCompose && !sending && attachment == null && replyTo == null && !uploading,
+            dismiss = { showTiming = false }) { scheduled ->
+            showTiming = false
+            text = ""
+            scope.launch {
+                withContext(Dispatchers.IO) { cache.remove("draft/$identity") }
+                if (!scheduled) refresh(full = true)
+            }
+            android.widget.Toast.makeText(context, if (scheduled) "Message scheduled" else "Message sent",
+                android.widget.Toast.LENGTH_SHORT).show()
+        }
         if (showPins) MessageMarks(owner, thread = conversationId, removed = { id ->
             val request = MessageAction("unpin", listOf(id))
             older = older.mapNotNull { it.afterAction(request) }
@@ -888,7 +902,7 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { picked = emptySet() }) { Icon(Icons.Rounded.Close, "Clear selection") }
                     Text("${picked.size} selected", Modifier.weight(1f))
-                    if (chosen.size == picked.size && chosen.none { it.content.startsWith(PRIVATE_PREFIX) })
+                    if (chosen.size == picked.size && chosen.none { it.expiresAt != null || it.content.startsWith(PRIVATE_PREFIX) })
                         TextButton(onClick = { action = "forward" }) { Text("Forward") }
                     IconButton(onClick = { action = "delete" }) { Icon(Icons.Rounded.Delete, "Delete selected") }
                 }
@@ -898,6 +912,23 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
             placeholder = { Text("Search recent messages and files") }, singleLine = true)
         if (privateHistory && secret == null) TextButton(onClick = { showKey = true }) { Text("Enter your private key to reply") }
         val history = remember(older, data?.messages) { (older + data?.messages.orEmpty()).distinctBy { it.id } }
+        LaunchedEffect(history) {
+            val next = history.mapNotNull { it.expiryMillis() }.minOrNull() ?: return@LaunchedEffect
+            delay((next - System.currentTimeMillis()).coerceAtLeast(0))
+            val now = System.currentTimeMillis()
+            val expired = history.filter { (it.expiryMillis() ?: Long.MAX_VALUE) <= now }.map { it.id }.toSet()
+            if (expired.isNotEmpty()) {
+                older = older.filterNot { it.id in expired }
+                data = data?.let { it.copy(messages = it.messages.filterNot { m -> m.id in expired }) }
+                picked = picked - expired
+                if (selected?.id in expired) selected = null
+                if (replyTo?.id in expired) replyTo = null
+            }
+        }
+        LaunchedEffect(history, selected, replyTo) {
+            if (selected?.expiresAt != null && history.none { it.id == selected?.id }) selected = null
+            if (replyTo?.expiresAt != null && history.none { it.id == replyTo?.id }) replyTo = null
+        }
         val displayed by androidx.compose.runtime.produceState(emptyList<ChatMessage>(), history, secret) {
             value = withContext(Dispatchers.Default) { history.map { it.displayWith(secret) } }
         }
@@ -1052,6 +1083,9 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
                     if (uploading) GrooveLoading(Modifier.size(20.dp))
                     else Icon(Icons.Rounded.AttachFile, contentDescription = "Attach file")
                 }
+                IconButton(enabled = !sending && !uploading && initialized, onClick = { showTiming = true }) {
+                    Icon(Icons.Rounded.Schedule, "Schedule or send a disappearing message")
+                }
                 OutlinedTextField(
                     value = text,
                     onValueChange = {
@@ -1091,7 +1125,7 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
                             }.onSuccess { sent ->
                                 revision++
                                 val confirmed = sent.copy(replyToId = currentReply?.id,
-                                    replyTo = currentReply?.let { ChatReplyPreview(it) })
+                                    replyTo = currentReply?.takeIf { it.expiresAt == null }?.let { ChatReplyPreview(it) })
                                 data = data?.let { it.copy(messages = mergeChatMessages(it.messages, listOf(confirmed))) }
                                 if (text == currentText) {
                                     text = ""
@@ -1186,7 +1220,7 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
                 }
             },
             canTransform = (older + data?.messages.orEmpty()).any {
-                it.id == message.id && !it.content.startsWith(PRIVATE_PREFIX)
+                it.id == message.id && it.expiresAt == null && !it.content.startsWith(PRIVATE_PREFIX)
             },
             onAction = { mode ->
                 selected = null
@@ -1280,6 +1314,9 @@ private fun MessageRow(
                     ),
             ) {
                 Column(Modifier.padding(10.dp)) {
+                    message.expiresAt?.let {
+                        Text("Expires ${chatDay(it)} · ${chatClock(it)}", style = MaterialTheme.typography.labelSmall)
+                    }
                     if (message.forwarded) Text("Forwarded", style = MaterialTheme.typography.labelSmall)
                     message.replyTo?.let { reply ->
                         Surface(
@@ -1448,10 +1485,10 @@ private fun MessageOptionsSheet(
                     onDismiss()
                 }
             }
-            OptionRow(Icons.Rounded.Bookmark, if (message.saved) "Remove from saved" else "Save message") {
+            if (message.expiresAt == null) OptionRow(Icons.Rounded.Bookmark, if (message.saved) "Remove from saved" else "Save message") {
                 onAction(if (message.saved) "unsave" else "save")
             }
-            OptionRow(Icons.Rounded.PushPin, if (message.pinned) "Unpin for both" else "Pin for both") {
+            if (message.expiresAt == null) OptionRow(Icons.Rounded.PushPin, if (message.pinned) "Unpin for both" else "Pin for both") {
                 onAction(if (message.pinned) "unpin" else "pin")
             }
             if (isMine && canTransform) OptionRow(Icons.Rounded.Edit, "Edit message") { onAction("edit") }
