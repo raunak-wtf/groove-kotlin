@@ -33,9 +33,11 @@ internal fun relevantEvent(event: String, thread: String?): Boolean =
 internal suspend fun GrooveApi.watchChat(
     thread: String?,
     pollDelay: (Int) -> Long,
+    localChanges: kotlinx.coroutines.flow.Flow<Unit>? = null,
     refresh: suspend (full: Boolean) -> Boolean,
 ) = coroutineScope {
     val wake = Channel<Unit>(Channel.CONFLATED)
+    if (localChanges != null) launch { localChanges.collect { wake.trySend(Unit) } }
     var live = false
     var full = true
     launch {

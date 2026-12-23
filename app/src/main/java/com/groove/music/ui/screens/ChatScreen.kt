@@ -1,4 +1,5 @@
 package com.groove.music.ui.screens
+import androidx.compose.material3.OutlinedButton
 
 import com.groove.music.data.*
 import androidx.compose.material.icons.rounded.Lock
@@ -151,6 +152,11 @@ private fun ChatInbox(onOpenConversation: (String) -> Unit) {
     val container = LocalGrooveContainer.current
     val session by container.session.session.collectAsState()
     val scope = rememberCoroutineScope()
+    var groups by remember { mutableStateOf(false) }
+    if (groups) {
+        GroupChats(session?.user?.id ?: return) { groups = false }
+        return
+    }
     var profile by remember { mutableStateOf<ChatProfile?>(null) }
     var profileLoaded by remember { mutableStateOf(false) }
     var conversations by remember { mutableStateOf<List<ChatConversation>?>(null) }
@@ -301,6 +307,10 @@ private fun ChatInbox(onOpenConversation: (String) -> Unit) {
                 }
             }
         }
+
+        if (profile != null && !editing) OutlinedButton(
+            onClick = { groups = true }, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)
+        ) { Text("Groups & invitations") }
 
         if ((profileLoaded && profile == null) || editing) {
             ChatProfileEditor(profile, session?.user ?: return, onSaved = { saved ->

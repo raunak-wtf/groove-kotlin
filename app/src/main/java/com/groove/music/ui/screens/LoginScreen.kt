@@ -200,6 +200,8 @@ fun LoginScreen() {
                 }
             }
             Spacer(Modifier.height(16.dp))
+            Text("By continuing you agree to Groove’s terms and, when using YouTube, YouTube’s terms.", style = MaterialTheme.typography.bodySmall)
+            LegalLinks()
             TextButton(onClick = { showServer = !showServer }) {
                 Text(
                     if (showServer) "Hide server settings" else "Server settings",

@@ -291,6 +291,16 @@ class GrooveApi(
 
     fun chatFileUrl(fileId: String): String = "$baseUrl/api/chat/files/$fileId"
 
+    internal suspend fun groups(id:String?):GroupState =
+        decode(execute(request("/api/chat/groups" + (id?.let { "?id=$it" } ?: "")).build()))
+
+    internal suspend fun groupAction(change:GroupChange):GroupRef =
+        decode(execute(request("/api/chat/groups").post(json.encodeToString(change).toRequestBody(jsonMedia)).build()))
+
+    internal suspend fun matchRecordings(ids:List<String>) {
+        execute(request("/api/mobile/recordings").post(json.encodeToString(ids.distinct().take(10)).toRequestBody(jsonMedia)).build())
+    }
+
     suspend fun chatProfile(): ChatProfile? =
         decode<ChatProfileResponse>(execute(request("/api/chat/profile").build())).profile
 

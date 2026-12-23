@@ -87,6 +87,7 @@ fun SettingsScreen() {
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
+        item { LegalLinks() }
         item {
             SettingsCard(title = "Connection") {
                 SwitchRow("Offline only", if (mode.manual) "Only play downloaded music" else
@@ -395,5 +396,17 @@ private fun SwitchRow(
             )
         }
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@androidx.compose.runtime.Composable
+internal fun LegalLinks() {
+    val links = androidx.compose.ui.platform.LocalUriHandler.current
+    androidx.compose.foundation.layout.Row {
+        listOf("Terms", "Privacy", "Disclaimer").forEach { name ->
+            androidx.compose.material3.TextButton(onClick = {
+                links.openUri(BuildConfig.GROOVE_BASE_URL.trimEnd('/') + "/" + name.lowercase())
+            }) { Text(name) }
+        }
     }
 }

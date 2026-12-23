@@ -48,6 +48,14 @@ internal fun SearchResults(query: String) {
     var catalog by remember(query) { mutableStateOf(SearchResponse()) }
     var catalogLoading by remember(query, attempt) { mutableStateOf(!isUrl) }
     var catalogFailed by remember(query, attempt) { mutableStateOf(false) }
+    LaunchedEffect(tracks) {
+        if (tracks.isNotEmpty()) {
+            delay(800)
+            try { api.matchRecordings(tracks.map { it.id }) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Optional background catalogue match */ }
+        }
+    }
     LaunchedEffect(query, attempt) {
         if (isUrl) return@LaunchedEffect
         delay(250)
