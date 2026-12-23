@@ -1,5 +1,7 @@
 package com.groove.music.ui.screens
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.runtime.saveable.rememberSaveable
 
 import com.groove.music.data.*
 import androidx.compose.material.icons.rounded.Lock
@@ -152,7 +154,7 @@ private fun ChatInbox(onOpenConversation: (String) -> Unit) {
     val container = LocalGrooveContainer.current
     val session by container.session.session.collectAsState()
     val scope = rememberCoroutineScope()
-    var groups by remember { mutableStateOf(false) }
+    var groups by rememberSaveable { mutableStateOf(false) }
     if (groups) {
         GroupChats(session?.user?.id ?: return) { groups = false }
         return
@@ -800,7 +802,18 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && canCompose) upload { copyChatUpload(context, uri) ?: error("Unable to open file") }
     }
+    var sharingMusic by remember(identity) { mutableStateOf(false) }
+    if (sharingMusic && canCompose) ChatMusicSheet({ sharingMusic = false }) { invite ->
+        val wire = secret?.seal(conversationId, owner, null, invite, null) ?: invite
+        val sent = api.sendChatMessage(conversationId, wire)
+        revision++
+        data = data?.let { it.copy(messages = mergeChatMessages(it.messages, listOf(sent))) }
+    }
     if (picking) ModalBottomSheet(onDismissRequest = { picking = false }) {
+        OptionRow(Icons.Rounded.QueueMusic, "Start or share a Jam or Blend") {
+            picking = false
+            sharingMusic = true
+        }
         listOf(Triple("Photo", "image/*", Icons.Rounded.PhotoLibrary),
             Triple("Video", "video/*", Icons.Rounded.Videocam),
             Triple("File", "*/*", Icons.Rounded.AttachFile)).forEach { (label, type, icon) ->
@@ -1091,7 +1104,7 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
                     onClick = { picking = true },
                 ) {
                     if (uploading) GrooveLoading(Modifier.size(20.dp))
-                    else Icon(Icons.Rounded.AttachFile, contentDescription = "Attach file")
+                    else Icon(Icons.Rounded.AttachFile, contentDescription = "Share music or attach a file")
                 }
                 IconButton(enabled = !sending && !uploading && initialized, onClick = { showTiming = true }) {
                     Icon(Icons.Rounded.Schedule, "Schedule or send a disappearing message")
@@ -1348,7 +1361,10 @@ private fun MessageRow(
                         }
                         Spacer(Modifier.height(6.dp))
                     }
-                    if (message.content.isNotBlank()) {
+                    val invite = remember(message.content) { MusicInvite.parse(message.content) }
+                    if (invite != null && !pickingMessages && message.id != "pending") {
+                        InviteCard(invite)
+                    } else if (message.content.isNotBlank()) {
                         Text(message.content, style = MaterialTheme.typography.bodyMedium)
                     }
                     message.attachment?.let { item ->

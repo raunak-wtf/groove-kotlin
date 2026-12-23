@@ -67,6 +67,8 @@ import com.groove.music.ui.components.MiniPlayer
 import com.groove.music.ui.screens.BlendScreen
 import com.groove.music.ui.screens.HomeScreen
 import com.groove.music.ui.screens.JamScreen
+import com.groove.music.ui.screens.LocalOpenMusicRoom
+import com.groove.music.data.MusicRoom
 import com.groove.music.ui.screens.LibraryScreen
 import com.groove.music.ui.screens.LoginScreen
 import com.groove.music.ui.screens.NowPlayingSheet
@@ -150,6 +152,12 @@ private fun MainScaffold() {
     val context = LocalContext.current
     val offline = LocalOffline.current
     val navController = rememberNavController()
+    val openMusicRoom: (MusicRoom, String) -> Unit = remember(navController) {
+        { room, id ->
+            val routeName = if (room == MusicRoom.Jam) "jam" else "blend"
+            navController.navigate("$routeName/$id") { launchSingleTop = true }
+        }
+    }
     val openThread by ChatPush.openThread.collectAsState()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
@@ -255,7 +263,9 @@ private fun MainScaffold() {
             modifier = Modifier.fillMaxSize().padding(padding).then(if (route == "chat/{id}") Modifier.imePadding() else Modifier),
         ) {
             composable("home") { if (LocalOffline.current) OfflineMusic("On this device") else HomeScreen() }
-            composable("chat") { if (LocalOffline.current) OfflineMusic("On this device") else ChatScreen(onOpenConversation = { id -> navController.navigate("chat/$id") }) }
+            composable("chat") { if (LocalOffline.current) OfflineMusic("On this device") else CompositionLocalProvider(LocalOpenMusicRoom provides openMusicRoom) {
+                ChatScreen(onOpenConversation = { id -> navController.navigate("chat/$id") })
+            } }
             composable("search") { if (LocalOffline.current) OfflineMusic("Search") else SearchScreen() }
             composable("library") {
                 if (LocalOffline.current) OfflineMusic("Library") else LibraryScreen(
@@ -266,7 +276,9 @@ private fun MainScaffold() {
             }
             composable("chat/{id}") { entry ->
                 val id = entry.arguments?.getString("id").orEmpty()
-                if (LocalOffline.current) OfflineMusic("On this device") else ChatDetailScreen(conversationId = id, onBack = { navController.popBackStack() })
+                if (LocalOffline.current) OfflineMusic("On this device") else CompositionLocalProvider(LocalOpenMusicRoom provides openMusicRoom) {
+                    ChatDetailScreen(conversationId = id, onBack = { navController.popBackStack() })
+                }
             }
             composable("settings") { SettingsScreen() }
             composable("playlist/{id}") { entry ->

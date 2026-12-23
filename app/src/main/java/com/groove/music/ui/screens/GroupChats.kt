@@ -1,6 +1,7 @@
 package com.groove.music.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.rememberScrollState
@@ -24,7 +25,7 @@ import kotlinx.coroutines.*
 
 @Composable
 internal fun GroupChats(uid:String, exit:()->Unit) {
-    var selected by remember { mutableStateOf<String?>(null) }
+    var selected by rememberSaveable(uid) { mutableStateOf<String?>(null) }
     key(selected) {
         GroupPage(uid,selected,{ selected=it },{ if(selected==null) exit() else selected=null })
     }
@@ -38,7 +39,8 @@ private fun GroupPage(uid:String, id:String?, open:(String)->Unit, back:()->Unit
     var state by remember { mutableStateOf<GroupState?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var draft by remember { mutableStateOf("") }
+    var draft by rememberSaveable(id) { mutableStateOf("") }
+    var sharingMusic by remember { mutableStateOf(false) }
     var members by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf("") }
     var target by remember { mutableStateOf("") }
@@ -147,7 +149,9 @@ private fun GroupPage(uid:String, id:String?, open:(String)->Unit, back:()->Unit
                             Column(Modifier.padding(12.dp)) {
                                 Text((if(post.announcement) "Announcement · " else "")+post.name,style=MaterialTheme.typography.labelLarge)
                                 val accent=MaterialTheme.colorScheme.primary
-                                Text(buildAnnotatedString {
+                                val invite = remember(post.content) { MusicInvite.parse(post.content) }
+                                if (invite != null && post.options == null) InviteCard(invite)
+                                else Text(buildAnnotatedString {
                                     append(post.content)
                                     Regex("@[A-Za-z0-9_]+").findAll(post.content).forEach {
                                         addStyle(SpanStyle(background=accent.copy(alpha=.22f)),it.range.first,it.range.last+1)
@@ -165,12 +169,25 @@ private fun GroupPage(uid:String, id:String?, open:(String)->Unit, back:()->Unit
                 }
             }
             Row(verticalAlignment=Alignment.CenterVertically) {
-                IconButton({dialog="poll"}) { Icon(Icons.Rounded.Poll,"New poll") }
+                Box {
+                    var actions by remember { mutableStateOf(false) }
+                    IconButton({ actions=true }, enabled = !busy) { Icon(Icons.Rounded.Add,"Music and polls") }
+                    DropdownMenu(actions, { actions=false }) {
+                        DropdownMenuItem({ Text("Jam or Blend") }, { actions=false; sharingMusic=true },
+                            leadingIcon={ Icon(Icons.Rounded.QueueMusic,null) })
+                        DropdownMenuItem({ Text("New poll") }, { actions=false; dialog="poll" },
+                            leadingIcon={ Icon(Icons.Rounded.Poll,null) })
+                    }
+                }
                 OutlinedTextField(draft,{draft=it.take(4000)},Modifier.weight(1f),placeholder={Text("Message")},enabled=!busy,maxLines=4)
                 if(admin && draft.isNotBlank()) IconButton({dialog="announce"}) { Icon(Icons.Rounded.Campaign,"Post announcement") }
                 IconButton({submit("send",draft)},enabled=!busy && draft.isNotBlank()) { Icon(Icons.AutoMirrored.Rounded.Send,"Send") }
             }
         }
+    }
+    if (sharingMusic && id != null && me != null) ChatMusicSheet({ sharingMusic = false }) { invite ->
+        api.groupAction(GroupChange("send", id, invite))
+        refresh.tryEmit(Unit)
     }
     if(dialog.isNotEmpty()) key(dialog) {
         var input by remember { mutableStateOf("") }

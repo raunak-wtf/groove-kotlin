@@ -1,5 +1,6 @@
 package com.groove.music.ui.screens
 
+import androidx.lifecycle.repeatOnLifecycle
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,15 +82,26 @@ fun BlendScreen(blendId: String, onBack: () -> Unit) {
     val session by container.session.session.collectAsState()
     val myId = session?.user?.id
 
-    LaunchedEffect(blendId, refreshKey) {
-        loading = blend == null
-        runCatching { container.api.blend(blendId) }
-            .onSuccess {
-                blend = it
-                error = null
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(blendId, refreshKey, lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            loading = blend == null
+            while (true) {
+                try {
+                    blend = container.api.blend(blendId)
+                    error = null
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = e.message ?: "Couldn’t load this blend"
+                    if (e is com.groove.music.data.ApiException && e.status in listOf(403, 404)) {
+                        blend = null
+                        break
+                    }
+                } finally { loading = false }
+                kotlinx.coroutines.delay(if (error == null) 10000L else 30000L)
             }
-            .onFailure { error = it.message ?: "Couldn’t load this blend" }
-        loading = false
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
