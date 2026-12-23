@@ -83,6 +83,7 @@ fun LoginScreen() {
     var notice by remember { mutableStateOf<String?>(null) }
     var visible by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf(SignInOptions()) }
+    var pendingGoogle by remember(baseUrl) { mutableStateOf<com.groove.music.data.PendingGoogle?>(null) }
     var googleBusy by remember { mutableStateOf(false) }
     var challenge by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
@@ -101,7 +102,7 @@ fun LoginScreen() {
             try {
                 container.settings.setBaseUrl(serverUrl)
                 if (signUp) container.api.signUp(name, email, password, pin)
-                else container.api.signIn(email, password, pin)
+                else container.api.signIn(email, password, pin, pendingGoogle)
             } catch (e: com.groove.music.data.EmailCodeRequired) {
                 challenge = true
                 showServer = false
@@ -163,6 +164,12 @@ fun LoginScreen() {
                     )
                     if (challenge) {
                         Text("Enter the six-digit code sent to ${email.trim()}. It expires in 5 minutes.")
+                        if (pendingGoogle != null) {
+                            Text("This will also connect your matching Google account.")
+                            TextButton(enabled = !loading, onClick = { pendingGoogle = null }) {
+                                Text("Continue without linking Google")
+                            }
+                        }
                         OutlinedTextField(
                             value = code, onValueChange = { code = it.filter { c -> c in '0'..'9' }.take(6) },
                             enabled = !loading, label = { Text("Email code") }, singleLine = true,
@@ -180,11 +187,17 @@ fun LoginScreen() {
                             modifier = Modifier.fillMaxWidth().height(52.dp),
                             onClick = {
                                 loading = true
+                                pendingGoogle = null
                                 googleBusy = true
                                 error = null
                                 notice = null
                                 scope.launch {
                                     try { container.api.chooseGoogleAccount(activity, clientId) }
+                                    catch (e: com.groove.music.data.GoogleVerificationRequired) {
+                                        pendingGoogle = e.pending
+                                        signUp = false
+                                        notice = "Sign in once with the same email, password and code to connect Google automatically."
+                                    }
                                     catch (e: CancellationException) { throw e }
                                     catch (e: Exception) { error = e.message ?: "Google sign-in failed. Try again." }
                                     finally { loading = false; googleBusy = false }
@@ -301,7 +314,7 @@ fun LoginScreen() {
                         }
                     }
                     TextButton(
-                        onClick = { if (challenge) { challenge = false; code = "" } else signUp = !signUp; error = null; notice = null; visible = false },
+                        onClick = { if (challenge) { challenge = false; code = "" } else { pendingGoogle = null; signUp = !signUp }; error = null; notice = null; visible = false },
                         enabled = !loading,
                         modifier = Modifier.align(Alignment.CenterHorizontally),
                     ) {
@@ -312,7 +325,7 @@ fun LoginScreen() {
             Spacer(Modifier.height(16.dp))
             Text("By continuing you agree to Groove’s terms and, when using YouTube, YouTube’s terms.", style = MaterialTheme.typography.bodySmall)
             LegalLinks()
-            if (!challenge) TextButton(enabled = !loading, onClick = { showServer = !showServer }) {
+            if (!challenge) TextButton(enabled = !loading, onClick = { pendingGoogle = null; showServer = !showServer }) {
                 Text(
                     if (showServer) "Hide server settings" else "Server settings",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

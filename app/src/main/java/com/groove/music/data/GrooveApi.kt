@@ -122,7 +122,7 @@ class GrooveApi(
         decode<List<LinkedProvider>>(execute(request("/api/auth/list-accounts").build()))
             .any { it.providerId == "google" }
 
-    internal suspend fun submitGoogle(idToken: String, nonce: String, link: Boolean) {
+    internal suspend fun submitGoogle(idToken: String, nonce: String, link: Boolean, session: String? = null) {
         require(baseUrl == com.groove.music.BuildConfig.GROOVE_BASE_URL.trimEnd('/')) {
             "Use the official Groove server for Google sign-in."
         }
@@ -134,22 +134,31 @@ class GrooveApi(
             })
         }
         if (link) {
-            execute(request("/api/auth/link-social").post(body.toString().toRequestBody(jsonMedia)).build())
+            execute(request("/api/auth/link-social").apply {
+                if (session != null) header("Authorization", "Bearer $session")
+            }.post(body.toString().toRequestBody(jsonMedia)).build())
         } else {
-            authenticate("/api/auth/sign-in/social", body.toString())
-                ?: throw ApiException(0, "Google didn’t return a session. Try again.")
+            try {
+                authenticate("/api/auth/sign-in/social", body.toString())
+            } catch (e: ApiException) {
+                if (needsEmailProof(e.status, e.message)) {
+                    throw GoogleVerificationRequired(PendingGoogle(idToken, nonce))
+                }
+                throw e
+            }
+            ?: throw ApiException(0, "Google didn’t return a session. Try again.")
         }
     }
 
-    suspend fun signIn(email: String, password: String, code: String = ""): Session =
-        authenticate("/api/auth/sign-in/email", json.encodeToString(SignInRequest(email.trim(), password)), code)
+    internal suspend fun signIn(email: String, password: String, code: String = "", pending: PendingGoogle? = null): Session =
+        authenticate("/api/auth/sign-in/email", json.encodeToString(SignInRequest(email.trim(), password)), code, pending)
             ?: throw ApiException(0, "Sign-in didn’t return a session. Try again.")
 
     suspend fun signUp(name: String, email: String, password: String, code: String = ""): Session =
         authenticate("/api/auth/sign-up/email", json.encodeToString(SignUpRequest(email.trim(), password, name.trim())), code)
             ?: signIn(email, password)
 
-    private suspend fun authenticate(path: String, body: String, code: String = ""): Session? = withContext(Dispatchers.IO) {
+    private suspend fun authenticate(path: String, body: String, code: String = "", pending: PendingGoogle? = null): Session? = withContext(Dispatchers.IO) {
         val req = request(path).apply {
             if (code.isNotEmpty()) header("X-Groove-OTP", code)
         }.post(body.toRequestBody(jsonMedia)).build()
@@ -161,15 +170,20 @@ class GrooveApi(
                         json.parseToJsonElement(text).jsonObject["code"]?.jsonPrimitive?.content == "OTP_REQUIRED"
                     }.getOrDefault(false)) throw EmailCodeRequired()
                     val message = parseError(text, response.code)
-                    if (path.endsWith("/social") && message.contains("link", ignoreCase = true)) {
-                        throw ApiException(response.code, "Sign in with your password, then connect Google in Settings.")
-                    }
                     throw ApiException(response.code, message)
                 }
                 val parsed = runCatching { decode<AuthResponse>(text) }.getOrNull()
                 val token = response.header("set-auth-token")?.takeIf { it.isNotBlank() }
                     ?: parsed?.token?.takeIf { it.isNotBlank() } ?: return@withContext null
                 val user = parsed?.user ?: fetchMe(token)
+                if (pending != null && code.isNotEmpty()) {
+                    // The authenticated server checks both identities and the matching address.
+                    try {
+                        submitGoogle(pending.token, pending.nonce, link = true, session = token)
+                    } catch (_: ApiException) {
+                        // Keep the verified email session if the Google proof expired.
+                    }
+                }
                 sessionStore.save(token, user)
                 Session(token, user)
             }

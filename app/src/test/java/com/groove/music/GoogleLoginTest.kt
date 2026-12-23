@@ -1,5 +1,6 @@
 package com.groove.music
 
+import com.groove.music.data.needsEmailProof
 import com.groove.music.data.AuthResponse
 import com.groove.music.data.LinkedProvider
 import com.groove.music.data.SignInOptions
@@ -9,6 +10,14 @@ import org.junit.Test
 
 class GoogleLoginTest {
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Test fun onlyLinkChallengesResumeAfterEmailVerification() {
+        assertTrue(needsEmailProof(401, "account not linked"))
+        assertTrue(needsEmailProof(403, "account_not_linked"))
+        assertFalse(needsEmailProof(401, "Invalid token"))
+        assertFalse(needsEmailProof(401, "Account not linked - different emails not allowed"))
+        assertFalse(needsEmailProof(500, "account not linked"))
+    }
 
     @Test fun olderServersKeepEmailAvailableWithoutNativeGoogle() {
         val options = json.decodeFromString<SignInOptions>("""{"email":true,"google":true}""")

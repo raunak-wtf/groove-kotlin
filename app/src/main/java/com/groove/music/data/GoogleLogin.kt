@@ -23,6 +23,13 @@ internal data class SignInOptions(
 @Serializable
 internal data class LinkedProvider(val providerId: String)
 
+internal fun needsEmailProof(status: Int, message: String): Boolean =
+    (status == 401 || status == 403) && message.replace('_', ' ').equals("account not linked", ignoreCase = true)
+
+// This proof lives only in the sign-in composition, never in saved state or logs.
+internal class PendingGoogle(val token: String, val nonce: String)
+internal class GoogleVerificationRequired(val pending: PendingGoogle) : Exception()
+
 internal suspend fun GrooveApi.chooseGoogleAccount(activity: Activity, clientId: String, link: Boolean = false): Boolean {
     val nonce = UUID.randomUUID().toString()
     val option = GetSignInWithGoogleOption.Builder(clientId).setNonce(nonce).build()
