@@ -1,0 +1,543 @@
+package com.groove.music.data
+
+import android.os.Build
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.Interceptor
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.io.File
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.util.concurrent.TimeUnit
+
+class ApiException(val status: Int, override val message: String) : IOException(message)
+
+/** Adds bearer auth, trusted origin and session invalidation to every request. */
+class GrooveInterceptor(private val sessionStore: SessionStore) : Interceptor {
+    private val origin = com.groove.music.BuildConfig.GROOVE_BASE_URL.toHttpUrl()
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val original = chain.request()
+        if (original.url.host != origin.host || original.url.port != origin.port || original.url.scheme != origin.scheme) {
+            return chain.proceed(original.newBuilder().removeHeader("Authorization").build())
+        }
+        val builder = original.newBuilder()
+            .header("User-Agent", "Groove-Android/0.1 (Android ${Build.VERSION.RELEASE})")
+            .header("Accept", "application/json")
+            .header("Origin", origin.toString().trimEnd('/'))
+        val token = sessionStore.token()
+        if (token != null && original.header("Authorization") == null) {
+            builder.header("Authorization", "Bearer $token")
+        }
+        val response = chain.proceed(builder.build())
+        val path = original.url.encodedPath
+        if (response.code == 401 && token != null && token == sessionStore.token() &&
+            builder.build().header("Authorization") == "Bearer $token" &&
+            !path.contains("/api/auth/sign-")
+        ) {
+            sessionStore.clear()
+        }
+        return response
+    }
+}
+
+class GrooveApi(
+    private val settings: SettingsStore,
+    private val sessionStore: SessionStore,
+    val client: OkHttpClient,
+    private val json: Json,
+    val offline: () -> Boolean,
+) {
+    private val baseUrl: String get() = settings.baseUrl.value.trimEnd('/')
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    fun audioUrl(audioFileId: String): String = "$baseUrl/api/cdn/files/$audioFileId"
+
+    fun mediaUrl(fileId: String?): String? {
+        if (fileId.isNullOrBlank()) return null
+        if (fileId.startsWith("http://") || fileId.startsWith("https://")) return fileId
+        return "$baseUrl/api/cdn/files/$fileId"
+    }
+
+    private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
+        try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body.string()
+                if (!response.isSuccessful) {
+                    throw ApiException(response.code, parseError(body, response.code))
+                }
+                return@withContext body
+            }
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw ApiException(0, e.message ?: "Couldn’t reach Groove. Check your connection.")
+        }
+    }
+
+    private fun parseError(body: String, code: Int): String {
+        return runCatching {
+            val obj = json.parseToJsonElement(body).jsonObject
+            obj["error"]?.jsonPrimitive?.contentOrNull
+                ?: obj["message"]?.jsonPrimitive?.contentOrNull
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: when (code) {
+                401 -> "Sign in required"
+                403 -> "You don’t have access to that"
+                404 -> "Not found"
+                else -> "Request failed ($code)"
+            }
+    }
+
+    private fun request(path: String): Request.Builder =
+        Request.Builder().url("$baseUrl$path")
+
+    private inline fun <reified T> decode(body: String): T = json.decodeFromString<T>(body)
+
+    suspend fun signIn(email: String, password: String): Session = withContext(Dispatchers.IO) {
+        val body = json.encodeToString(SignInRequest(email.trim(), password))
+        val request = request("/api/auth/sign-in/email")
+            .post(body.toRequestBody(jsonMedia))
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body.string()
+                if (!response.isSuccessful) throw ApiException(response.code, parseError(text, response.code))
+                val token = response.header("set-auth-token")
+                    ?: runCatching { json.parseToJsonElement(text).jsonObject["token"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+                    ?: throw ApiException(response.code, "Sign in didn’t return a session token")
+                val parsed = runCatching { decode<AuthResponse>(text) }.getOrNull()
+                val user = parsed?.user ?: fetchMe(token)
+                sessionStore.save(token, user)
+                return@withContext Session(token, user)
+            }
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw ApiException(0, e.message ?: "Couldn’t reach Groove. Check your connection.")
+        }
+    }
+
+    suspend fun signUp(name: String, email: String, password: String): Session {
+        val body = json.encodeToString(SignUpRequest(email.trim(), password, name.trim()))
+        val request = request("/api/auth/sign-up/email")
+            .post(body.toRequestBody(jsonMedia))
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body.string()
+                if (!response.isSuccessful) throw ApiException(response.code, parseError(text, response.code))
+                val token = response.header("set-auth-token")
+                    ?: runCatching { json.parseToJsonElement(text).jsonObject["token"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+                if (token != null) {
+                    val parsed = runCatching { decode<AuthResponse>(text) }.getOrNull()
+                    val user = parsed?.user ?: fetchMe(token)
+                    sessionStore.save(token, user)
+                    return Session(token, user)
+                }
+            }
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw ApiException(0, e.message ?: "Couldn’t reach Groove. Check your connection.")
+        }
+        return signIn(email, password)
+    }
+
+    private suspend fun fetchMe(tokenOverride: String? = null): User {
+        val builder = request("/api/me")
+        if (tokenOverride != null) builder.header("Authorization", "Bearer $tokenOverride")
+        val text = execute(builder.build())
+        return decode<MeResponse>(text).user
+    }
+
+    suspend fun me(): User {
+        val text = execute(request("/api/me").build())
+        val user = decode<MeResponse>(text).user
+        sessionStore.updateUser(user)
+        return user
+    }
+
+    suspend fun signOut() {
+        runCatching {
+            withContext(Dispatchers.IO) {
+                client.newCall(request("/api/auth/sign-out").post("{}".toRequestBody(jsonMedia)).build()).execute().close()
+            }
+        }
+        sessionStore.clear()
+    }
+
+    suspend fun home(hour: Int): HomeFeed =
+        decode(execute(request("/api/home?hour=$hour").build()))
+
+    suspend fun search(query: String): SearchResponse =
+        decode(execute(request("/api/search?q=${urlEncode(query)}").build()))
+
+    suspend fun releases(): List<Release> =
+        decode<ReleaseList>(execute(request("/api/releases").build())).releases
+
+    suspend fun releaseTracks(id: String): List<Song> =
+        decode<ReleaseTracks>(execute(request("/api/releases?id=${urlEncode(id)}").build())).tracks
+
+    private suspend fun shelf(path: String): String = withContext(Dispatchers.IO) {
+        val token = sessionStore.token() ?: throw ApiException(401, "Sign in required")
+        val body = try {
+            execute(request(path).header("Authorization", "Bearer $token").build())
+        } catch (e: ApiException) {
+            if (e.status != 0 || sessionStore.token() != token) throw e
+            return@withContext sessionStore.shelves.read(path, token) ?: throw e
+        }
+        if (sessionStore.token() != token) throw ApiException(401, "Account changed")
+        sessionStore.shelves.save(path, token, body)
+        body
+    }
+
+    suspend fun library(): LibraryResponse =
+        decode(shelf("/api/library"))
+
+    suspend fun playlists(): List<PlaylistSummary> =
+        decode<PlaylistsResponse>(shelf("/api/playlists")).playlists
+
+    suspend fun playlist(id: String): PlaylistDetail {
+        val list = decode<PlaylistResponse>(shelf("/api/playlists/$id")).playlist
+        if (!list.owner) return list
+        return try { list.copy(songs = shared("playlist&playlist=$id").songs) }
+        catch (_: IOException) { list }
+    }
+
+    suspend fun shared(view: String): SharedCollection =
+        decode(shelf("/api/mobile?view=$view"))
+
+    suspend fun change(action: String, song: Song, playlist: String? = null) {
+        val body = json.encodeToString(LibraryChange(action, song.reference(), playlist))
+        execute(request("/api/mobile").post(body.toRequestBody(jsonMedia)).build())
+    }
+
+    suspend fun saveQueue(songs: List<Song>, index: Int, position: Long, active: Boolean, token: String) {
+        if (index !in songs.indices || sessionStore.token() != token) return
+        val start = (index - 20).coerceIn(0, (songs.size - 100).coerceAtLeast(0))
+        val tracks = songs.subList(start, minOf(start + 100, songs.size)).map { it.reference() }
+        val update = QueueUpdate(tracks, index - start, position.coerceIn(0L, 86400000L), active, "queue")
+        execute(request("/api/mobile").header("Authorization", "Bearer $token")
+            .post(json.encodeToString(update).toRequestBody(jsonMedia)).build())
+    }
+
+    suspend fun createPlaylist(name: String): PlaylistDetail {
+        val body = json.encodeToString(CreatePlaylistRequest(name))
+        val text = execute(
+            request("/api/playlists").post(body.toRequestBody(jsonMedia)).build(),
+        )
+        return decode<PlaylistResponse>(text).playlist
+    }
+
+    suspend fun addToPlaylist(playlistId: String, song: Song) {
+        if (song.youtubeId != null) return change("add", song, playlistId)
+        val songId = song.id
+        val body = json.encodeToString(AddSongRequest(songId))
+        execute(request("/api/playlists/$playlistId/songs").post(body.toRequestBody(jsonMedia)).build())
+    }
+
+    suspend fun removeFromPlaylist(playlistId: String, song: Song) {
+        if (song.youtubeId != null) return change("remove", song, playlistId)
+        val songId = song.id
+        execute(request("/api/playlists/$playlistId/songs?songId=$songId").delete().build())
+    }
+
+    suspend fun deletePlaylist(id: String) {
+        execute(request("/api/playlists/$id").delete().build())
+    }
+
+    suspend fun like(song: Song, liked: Boolean) {
+        if (song.youtubeId != null) return change(if (liked) "like" else "unlike", song)
+        val songId = song.id
+        val builder = request("/api/songs/$songId/like")
+        val req = if (liked) builder.put("".toRequestBody(jsonMedia)).build()
+        else builder.delete().build()
+        execute(req)
+    }
+
+    suspend fun lyrics(songId: String): LyricsResponse =
+        decode(execute(request("/api/songs/$songId/lyrics").build()))
+
+    suspend fun recommendations(limit: Int = 10, exclude: List<String> = emptyList(), seed: String? = null): List<Song> {
+        val params = buildString {
+            append("/api/recommendations?limit=$limit")
+            if (exclude.isNotEmpty()) append("&exclude=${urlEncode(exclude.joinToString(","))}")
+            if (!seed.isNullOrBlank()) append("&seed=${urlEncode(seed)}")
+        }
+        return decode<RecommendationsResponse>(execute(request(params).build())).songs
+    }
+
+    suspend fun recordPlay(songId: String) {
+        runCatching { execute(request("/api/songs/$songId/play").post("{}".toRequestBody(jsonMedia)).build()) }
+    }
+
+    suspend fun signal(songId: String, action: String) {
+        val body = """{"id":"$songId","action":"$action"}"""
+        runCatching { execute(request("/api/signals").post(body.toRequestBody(jsonMedia)).build()) }
+    }
+
+
+    fun chatFileUrl(fileId: String): String = "$baseUrl/api/chat/files/$fileId"
+
+    suspend fun chatProfile(): ChatProfile? =
+        decode<ChatProfileResponse>(execute(request("/api/chat/profile").build())).profile
+
+    suspend fun chatAvailability(handle: String): Boolean? =
+        decode<HandleAvailability>(execute(request("/api/chat/profile?check=${urlEncode(handle)}").build())).available
+
+    suspend fun createChatProfile(username: String, displayName: String): ChatProfile {
+        val body = json.encodeToString(CreateChatProfileRequest(username.trim(), displayName.trim()))
+        return decode<ChatProfileResponse>(
+            execute(request("/api/chat/profile").post(body.toRequestBody(jsonMedia)).build()),
+        ).profile ?: throw ApiException(0, "Chat profile wasn’t created")
+    }
+
+    suspend fun chatContacts(query: String = ""): List<ChatContact> =
+        decode<ChatContactsResponse>(
+            execute(request("/api/chat/contacts?q=${urlEncode(query.trim())}").build()),
+        ).contacts
+
+    suspend fun chatConversations(): List<ChatConversation> = withContext(Dispatchers.IO) {
+        decode<ChatConversationsResponse>(execute(request("/api/chat/conversations").build())).conversations
+    }
+
+    suspend fun startChat(userId: String): String {
+        val body = json.encodeToString(StartChatRequest(userId))
+        return decode<ChatConversationResponse>(
+            execute(request("/api/chat/conversations").post(body.toRequestBody(jsonMedia)).build()),
+        ).conversation.id
+    }
+
+    suspend fun chatMessages(
+        conversationId: String,
+        after: String? = null,
+        before: String? = null,
+    ): ChatMessagesResponse = withContext(Dispatchers.IO) {
+        val path = buildString {
+            append("/api/chat/conversations/$conversationId/messages")
+            if (before != null) append("?before=${urlEncode(before)}")
+            if (!after.isNullOrBlank()) append("?after=${urlEncode(after)}")
+        }
+        decode<ChatMessagesResponse>(execute(request(path).build()))
+    }
+
+    suspend fun deleteChatConversation(conversationId: String) {
+        execute(request("/api/chat/conversations/$conversationId").delete().build())
+    }
+
+    suspend fun sendChatMessage(
+        conversationId: String,
+        content: String,
+        attachment: ChatAttachment? = null,
+        replyToId: String? = null,
+    ): ChatMessage {
+        val body = json.encodeToString(SendChatMessageRequest(content.trim(), attachment, replyToId))
+        return decode<ChatMessageResponse>(
+            execute(request("/api/chat/conversations/$conversationId/messages")
+                .post(body.toRequestBody(jsonMedia)).build()),
+        ).message
+    }
+
+    suspend fun markChatRead(conversationId: String) {
+        execute(request("/api/chat/conversations/$conversationId/read")
+            .post("{}".toRequestBody(jsonMedia)).build())
+    }
+
+    suspend fun sendChatTyping(conversationId: String) {
+        execute(request("/api/chat/conversations/$conversationId/typing")
+            .post("{}".toRequestBody(jsonMedia)).build())
+    }
+
+    suspend fun reactChatMessage(messageId: String, emoji: String): ChatReactionResponse {
+        val body = json.encodeToString(ChatReactionRequest(emoji))
+        return decode(execute(request("/api/chat/messages/$messageId/reactions")
+            .post(body.toRequestBody(jsonMedia)).build()))
+    }
+
+    suspend fun deleteChatMessage(messageId: String) {
+        execute(request("/api/chat/messages/$messageId").delete().build())
+    }
+
+    suspend fun uploadChatAttachment(file: File, mime: String): ChatAttachment {
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("file", file.name, file.asRequestBody(mime.toMediaType()))
+            .build()
+        return decode<ChatUploadResponse>(
+            execute(request("/api/chat/upload").post(body).build()),
+        ).attachment
+    }
+
+    suspend fun songs(limit: Int = 100, offset: Int = 0, sort: String = "popular"): List<Song> {
+        val text = execute(request("/api/songs?limit=$limit&offset=$offset&sort=$sort").build())
+        return decode<SongsPage>(text).items
+    }
+
+    /* ---- Jams ---- */
+
+    suspend fun myJams(): List<JamListItem> =
+        decode<JamListResponse>(execute(request("/api/jams").build())).jams
+
+    suspend fun createJam(name: String): JamCreated {
+        val body = json.encodeToString(CreateJamRequest(name.trim()))
+        return decode<JamCreatedResponse>(
+            execute(request("/api/jams").post(body.toRequestBody(jsonMedia)).build()),
+        ).jam
+    }
+
+    suspend fun joinJam(code: String): JamJoined {
+        val body = json.encodeToString(JoinCodeRequest(code.trim().uppercase()))
+        return decode<JamJoinResponse>(
+            execute(request("/api/jams/join").post(body.toRequestBody(jsonMedia)).build()),
+        ).jam
+    }
+
+    suspend fun jamState(id: String, msgAfter: String? = null): JamStateResponse {
+        val path = if (msgAfter.isNullOrBlank()) "/api/jams/$id"
+        else "/api/jams/$id?msgAfter=${urlEncode(msgAfter)}"
+        return decode(execute(request(path).build()))
+    }
+
+    /**
+     * Host playback control. songId is sent only when the track changes — omitting
+     * the key entirely is what lets the server apply positionSec-only seeks.
+     */
+    suspend fun jamControl(id: String, songId: String?, isPlaying: Boolean, positionSec: Double? = null) {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            if (songId != null) put("songId", songId)
+            put("isPlaying", isPlaying)
+            if (positionSec != null) put("positionSec", positionSec)
+        }.toString()
+        execute(request("/api/jams/$id/control").post(body.toRequestBody(jsonMedia)).build())
+    }
+
+    suspend fun addJamSong(id: String, songId: String): List<JamQueueItem> {
+        val body = json.encodeToString(AddSongRequest(songId))
+        return decode<JamQueueResponse>(
+            execute(request("/api/jams/$id/songs").post(body.toRequestBody(jsonMedia)).build()),
+        ).queue
+    }
+
+    suspend fun removeJamSong(id: String, itemId: String): List<JamQueueItem> {
+        val body = json.encodeToString(RemoveJamSongRequest(itemId))
+        return decode<JamQueueResponse>(
+            execute(request("/api/jams/$id/songs").delete(body.toRequestBody(jsonMedia)).build()),
+        ).queue
+    }
+
+    suspend fun voteJamSong(id: String, itemId: String, vote: Boolean) {
+        val body = json.encodeToString(JamVoteRequest(itemId, vote))
+        execute(request("/api/jams/$id/songs").patch(body.toRequestBody(jsonMedia)).build())
+    }
+
+    suspend fun sendJamMessage(id: String, content: String): JamMessage {
+        val body = json.encodeToString(JamMessageRequest(content.trim().take(500)))
+        return decode<JamMessageResponse>(
+            execute(request("/api/jams/$id/messages").post(body.toRequestBody(jsonMedia)).build()),
+        ).message
+    }
+
+    suspend fun leaveJam(id: String) {
+        execute(request("/api/jams/$id/leave").post("{}".toRequestBody(jsonMedia)).build())
+    }
+
+    /* ---- Blends ---- */
+
+    suspend fun myBlends(): List<BlendSummary> =
+        decode<BlendListResponse>(execute(request("/api/blends").build())).blends
+
+    suspend fun createBlend(name: String): BlendSummary {
+        val body = json.encodeToString(CreateBlendRequest(name.trim()))
+        return decode<BlendCreatedResponse>(
+            execute(request("/api/blends").post(body.toRequestBody(jsonMedia)).build()),
+        ).blend
+    }
+
+    suspend fun joinBlend(code: String): JamJoined {
+        val body = json.encodeToString(JoinCodeRequest(code.trim().uppercase()))
+        return decode<BlendJoinResponse>(
+            execute(request("/api/blends/join").post(body.toRequestBody(jsonMedia)).build()),
+        ).blend
+    }
+
+    suspend fun blend(id: String): BlendDetail =
+        decode<BlendDetailResponse>(execute(request("/api/blends/$id").build())).blend
+
+    suspend fun addBlendSong(id: String, songId: String) {
+        val body = json.encodeToString(AddSongRequest(songId))
+        execute(request("/api/blends/$id/songs").post(body.toRequestBody(jsonMedia)).build())
+    }
+
+    suspend fun removeBlendSong(id: String, songId: String) {
+        execute(request("/api/blends/$id/songs?songId=${urlEncode(songId)}").delete().build())
+    }
+
+    suspend fun leaveBlend(id: String) {
+        execute(request("/api/blends/$id/leave").post("{}".toRequestBody(jsonMedia)).build())
+    }
+
+
+    suspend fun artist(id: String): ArtistDetailResponse =
+        decode(execute(request("/api/artists/$id").build()))
+
+    suspend fun followArtist(id: String, follow: Boolean) {
+        val builder = request("/api/artists/$id/follow")
+        val req = if (follow) builder.put("".toRequestBody(jsonMedia)).build() else builder.delete().build()
+        execute(req)
+    }
+
+    private fun urlEncode(value: String): String =
+        java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
+
+    companion object {
+        fun defaultClient(sessionStore: SessionStore, offline: () -> Boolean): OkHttpClient =
+            OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    if (offline()) throw IOException("Groove is offline")
+                    chain.proceed(chain.request())
+                }
+                .addInterceptor(GrooveInterceptor(sessionStore))
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(45, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .build()
+    }
+}
+
+
+@kotlinx.serialization.Serializable
+data class StartChatRequest(val user: String)
+
+@kotlinx.serialization.Serializable
+data class CreateChatProfileRequest(
+    val username: String,
+    val displayName: String,
+)
+
+@kotlinx.serialization.Serializable
+data class SendChatMessageRequest(
+    val content: String,
+    val attachment: ChatAttachment? = null,
+    val replyToId: String? = null,
+)
+
+@kotlinx.serialization.Serializable
+data class ChatReactionRequest(val emoji: String)
+@kotlinx.serialization.Serializable
+data class SongsPage(
+    val items: List<Song> = emptyList(),
+    val total: Int = 0,
+    val nextOffset: Int? = null,
+)
