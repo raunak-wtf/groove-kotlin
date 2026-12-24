@@ -4,8 +4,8 @@ import android.Manifest
 import com.groove.music.ui.screens.OfflineMusic
 import androidx.lifecycle.repeatOnLifecycle
 import com.groove.music.data.ChatPush
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.material.icons.automirrored.rounded.Chat
@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,7 +53,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -88,6 +90,60 @@ private val tabs = listOf(
     Tab("library", "Library", Icons.Rounded.LibraryMusic),
     Tab("settings", "Settings", Icons.Rounded.Settings),
 )
+
+internal fun dockIndex(route: String?): Int {
+    val parent = when (route?.substringBefore('/')) {
+        "playlist", "jam", "blend" -> "library"
+        else -> route?.substringBefore('/')
+    }
+    return tabs.indexOfFirst { it.route == parent }.coerceAtLeast(0)
+}
+
+@Composable
+private fun MusicDock(route: String?, offline: Boolean, navigate: (String) -> Unit) {
+    val selected = dockIndex(route)
+    val position = animateFloatAsState(selected.toFloat(), tween(190), label = "Dock indicator")
+    val highlighted by remember(position) { derivedStateOf { position.value.roundToInt() } }
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 6.dp).padding(bottom = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        BoxWithConstraints(
+            Modifier.widthIn(max = 288.dp).fillMaxWidth()
+                .shadow(5.dp, CircleShape).clip(CircleShape)
+                .background(colors.surface).padding(horizontal = 4.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val slotWidth = constraints.maxWidth.toFloat() / tabs.size
+            // The indicator moves independently so taps never resize or move their targets.
+            Box(
+                Modifier.fillMaxWidth(1f / tabs.size).height(36.dp)
+                    .offset { IntOffset((position.value * slotWidth).roundToInt(), 0) }
+                    .padding(horizontal = 3.dp).background(colors.primary, CircleShape),
+            )
+            Row(Modifier.fillMaxWidth().selectableGroup()) {
+                tabs.forEachIndexed { index, tab ->
+                    val active = index == selected
+                    Box(
+                        Modifier.weight(1f).height(48.dp).clip(CircleShape)
+                            .selectable(selected = active, role = Role.Tab) {
+                                if (!active) navigate(tab.route)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            tab.icon,
+                            if (offline && tab.route == "chat") "Chat, offline" else tab.label,
+                            modifier = Modifier.size(23.dp),
+                            tint = if (index == highlighted) colors.onPrimary else colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun GrooveRoot() {
@@ -224,32 +280,15 @@ private fun MainScaffold() {
                 GrooveTheme("dark") {
                     MiniPlayer(onExpand = { playerPage = "player" }, onQueue = { playerPage = "queue" })
                 }
-                if (route != "chat/{id}") Row(Modifier.navigationBarsPadding().padding(start = 14.dp, end = 14.dp, bottom = 10.dp)
-                    .fillMaxWidth().shadow(8.dp, CircleShape).clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface).padding(6.dp).selectableGroup()) {
-                    tabs.filterNot { offline && it.route == "chat" }.forEach { tab ->
-                        val selected = route == tab.route ||
-                    (tab.route == "library" && route in listOf("playlist/{id}", "jam/{id}", "blend/{id}")) ||
-                    (tab.route == "chat" && route == "chat/{id}")
-                        val colors = MaterialTheme.colorScheme
-                        val background by animateColorAsState(if (selected) colors.primary else Color.Transparent)
-                        val weight by androidx.compose.animation.core.animateFloatAsState(if (selected) 1.9f else 1f)
-                        Row(
-                            Modifier.weight(weight).height(48.dp).clip(CircleShape).background(background).selectable(selected, role = Role.Tab) {
-                                navController.navigate(tab.route) {
-                                    popUpTo("home") { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(tab.icon, if (selected) null else tab.label,
-                                tint = if (selected) colors.onPrimary else colors.onSurfaceVariant)
-                            AnimatedVisibility(visible = selected) {
-                                Text(tab.label, modifier = Modifier.padding(start = 4.dp), maxLines = 1,
-                                    style = MaterialTheme.typography.labelSmall, color = colors.onPrimary)
+                if (route != "chat/{id}") {
+                    MusicDock(route, offline) { destination ->
+                        if (offline && destination == "chat") {
+                            android.widget.Toast.makeText(context, "Chat is available online", android.widget.Toast.LENGTH_SHORT).show()
+                        } else {
+                            navController.navigate(destination) {
+                                popUpTo("home") { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
                             }
                         }
                     }
