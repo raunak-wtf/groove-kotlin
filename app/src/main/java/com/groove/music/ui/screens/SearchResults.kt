@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 internal fun SearchResults(query: String) {
+    val ui = com.groove.music.ui.LocalUiOptions.current
     val api = LocalGrooveContainer.current.api
     val player = LocalGrooveContainer.current.player
     val store = LocalGrooveContainer.current.downloads
@@ -58,7 +59,7 @@ internal fun SearchResults(query: String) {
     }
     LaunchedEffect(query, attempt) {
         if (isUrl) return@LaunchedEffect
-        delay(250)
+        delay(ui.searchDelayMs.toLong())
         try {
             catalog = api.search(query)
         } catch (e: CancellationException) {
@@ -71,7 +72,7 @@ internal fun SearchResults(query: String) {
     }
     LaunchedEffect(query, attempt) {
         if (query.length < 2 || isUrl && link == null) return@LaunchedEffect
-        if (link == null) delay(450)
+        if (link == null) delay(ui.externalDelayMs.toLong())
         try {
             tracks = YouTubeSource.search(query)
         } catch (e: CancellationException) {

@@ -653,6 +653,7 @@ fun EmptyState(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MiniPlayer(onExpand: () -> Unit, onQueue: (() -> Unit)? = null) {
+    val ui = com.groove.music.ui.LocalUiOptions.current
     val container = LocalGrooveContainer.current
     val player = container.player
     val state by player.state.collectAsState()
@@ -664,17 +665,17 @@ fun MiniPlayer(onExpand: () -> Unit, onQueue: (() -> Unit)? = null) {
         color = GrooveDeep,
         contentColor = GrooveSoftWhite,
         border = BorderStroke(1.dp, GrooveLilac.copy(alpha = .24f)),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = ui.miniGap.dp),
     ) {
         Column(Modifier.background(Brush.horizontalGradient(listOf(tint.copy(alpha = .28f), Color.Transparent)))
             .padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 2.dp)) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val showPrevious = maxWidth >= 338.dp
+                val showPrevious = maxWidth >= ui.previousFrom.dp
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f).clickable(onClick = onExpand), verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.animation.Crossfade(current.id, label = "Mini cover") { id ->
                             val cover = remember(id) { current }
-                            SongArtwork(cover, Modifier.size(46.dp), CircleShape)
+                            SongArtwork(cover, Modifier.size(ui.miniCover.dp), CircleShape)
                         }
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {

@@ -53,6 +53,7 @@ internal fun shouldOffer(remote: Int, installed: Int, dismissed: Int, manual: Bo
     isNewerRelease(remote, installed) && (manual || remote != dismissed)
 
 class AppUpdate(private val context: Context, private val baseUrl: String) {
+    internal val ui = UiUpdates(context.getSharedPreferences("ui_updates", Context.MODE_PRIVATE))
     private val prefs = context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client = OkHttpClient()
@@ -85,7 +86,11 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
             try {
                 val request = Request.Builder().url("$base/api/app/latest").build()
                 val info = client.newCall(request).execute().use { response ->
-                    if (response.isSuccessful) parseRelease(response.body.string()) else null
+                    if (!response.isSuccessful) return@use null
+                    val source = response.body.source()
+                    if (source.request(32769L)) return@use null
+                    val body = source.readUtf8()
+                    parseRelease(body)?.also { ui.receive(body) }
                 } ?: return@withLock "Couldn’t check for updates. Try again."
                 lastSuccess = now
                 val saved = prefs.edit().putString("release", Json.encodeToString(info))

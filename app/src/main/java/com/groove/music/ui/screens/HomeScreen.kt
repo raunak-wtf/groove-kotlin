@@ -108,6 +108,7 @@ fun HomeScreen() {
     val container = LocalGrooveContainer.current
     val session by container.session.session.collectAsState()
     val scope = rememberCoroutineScope()
+    val ui = com.groove.music.ui.LocalUiOptions.current
     var bundle by remember { mutableStateOf<HomeFeedBundle?>(null) }
     var loading by remember { mutableStateOf(true) }
     var refreshing by remember { mutableStateOf(false) }
@@ -195,10 +196,10 @@ fun HomeScreen() {
                 val data = bundle ?: HomeFeedBundle()
                 val yt = data.youtube
                 val groove = data.groove
-                val forYouPicks = remember(groove, yt.quickPicks) { interleave(
+                val forYouPicks = remember(groove, yt.quickPicks, ui.quickPicks) { interleave(
                     (groove.recentPlays + groove.forYou + groove.trending).distinctBy { it.id },
                     yt.quickPicks,
-                ).take(16) }
+                ).take(ui.quickPicks) }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 34.dp),
@@ -249,7 +250,7 @@ fun HomeScreen() {
                             addAll(yt.quickPicks)
                             addAll(yt.charts)
                         }.distinctBy { it.id }.take(6)
-                        if (spotlight.isNotEmpty()) item { SpotlightCarousel(spotlight) }
+                        if (ui.spotlight && spotlight.isNotEmpty()) item { SpotlightCarousel(spotlight) }
                         if (forYouPicks.isNotEmpty()) item {
                             SongGridSection(
                                 title = "Quick picks",
@@ -300,14 +301,16 @@ fun HomeScreen() {
                                 songs = groove.recentPlays.take(12),
                             )
                         }
-                        grooveSection("Your daily mix", groove.forYou)
-                        grooveSection("On repeat", groove.onRepeat)
-                        grooveSection("Discover", groove.discover)
-                        grooveSection("From artists you follow", groove.radar)
-                        grooveSection("Mood", groove.mood)
-                        grooveSection("Radio", groove.radio)
-                        grooveSection("Trending now", groove.trending)
-                        grooveSection("New releases", groove.newReleases)
+                        for (shelf in ui.shelves) when (shelf) {
+                            "daily" -> grooveSection("Your daily mix", groove.forYou)
+                            "repeat" -> grooveSection("On repeat", groove.onRepeat)
+                            "discover" -> grooveSection("Discover", groove.discover)
+                            "radar" -> grooveSection("From artists you follow", groove.radar)
+                            "mood" -> grooveSection("Mood", groove.mood)
+                            "radio" -> grooveSection("Radio", groove.radio)
+                            "trending" -> grooveSection("Trending now", groove.trending)
+                            "new" -> grooveSection("New releases", groove.newReleases)
+                        }
                         val artists = (groove.followingArtists + groove.discoverArtists).distinctBy { it.id }
                         if (artists.isNotEmpty()) {
                             item(key = "groove-artists") { GrooveArtistRow(artists) }
@@ -447,10 +450,11 @@ private fun HomeChips(
 @Composable
 private fun SpotlightCarousel(songs: List<Song>) {
     val pager = rememberPagerState(pageCount = { songs.size })
-    LaunchedEffect(songs.size) {
+    val interval = com.groove.music.ui.LocalUiOptions.current.carouselMs
+    LaunchedEffect(songs.size, interval) {
         if (songs.size <= 1) return@LaunchedEffect
         while (isActive) {
-            delay(6500)
+            delay(interval.toLong())
             if (!pager.isScrollInProgress) {
                 runCatching { pager.animateScrollToPage((pager.currentPage + 1).mod(songs.size)) }
             }

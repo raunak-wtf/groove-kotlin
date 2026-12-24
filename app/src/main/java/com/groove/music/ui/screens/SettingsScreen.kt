@@ -354,6 +354,20 @@ fun SettingsScreen() {
         item {
             SettingsCard(title = "About") {
                 Text("Groove for Android", style = MaterialTheme.typography.titleMedium)
+                val ui by container.update.ui.state.collectAsState()
+                SwitchRow(
+                    title = "Live interface updates",
+                    subtitle = when {
+                        !ui.enabled -> "Using the built-in layout"
+                        ui.revision == 0 -> "Ready for signed layout updates"
+                        else -> "Interface revision ${ui.revision} · applied automatically"
+                    },
+                    checked = ui.enabled,
+                    onChange = {
+                        container.update.ui.enable(it)
+                        if (it) container.update.refresh()
+                    },
+                )
                 var checking by remember { mutableStateOf(false) }
                 TextButton(enabled = !checking, onClick = {
                     checking = true

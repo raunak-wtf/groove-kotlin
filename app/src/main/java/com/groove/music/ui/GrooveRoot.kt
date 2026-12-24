@@ -81,6 +81,8 @@ import com.groove.music.ui.theme.GrooveTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
+internal val LocalUiOptions = androidx.compose.runtime.staticCompositionLocalOf { com.groove.music.data.UiOptions() }
+
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
 private val tabs = listOf(
@@ -91,18 +93,20 @@ private val tabs = listOf(
     Tab("settings", "Settings", Icons.Rounded.Settings),
 )
 
-internal fun dockIndex(route: String?): Int {
-    val parent = when (route?.substringBefore('/')) {
+internal fun dockIndex(route: String?, order: List<String> = tabs.map { it.route }): Int {
+    val parent = when (val root = route?.substringBefore('/')) {
         "playlist", "jam", "blend" -> "library"
-        else -> route?.substringBefore('/')
+        else -> root ?: "home"
     }
-    return tabs.indexOfFirst { it.route == parent }.coerceAtLeast(0)
+    return order.indexOf(parent).coerceAtLeast(0)
 }
 
 @Composable
 private fun MusicDock(route: String?, offline: Boolean, navigate: (String) -> Unit) {
-    val selected = dockIndex(route)
-    val position = animateFloatAsState(selected.toFloat(), tween(190), label = "Dock indicator")
+    val ui = LocalUiOptions.current
+    val items = remember(ui.dock) { ui.dock.map { id -> tabs.first { it.route == id } } }
+    val selected = dockIndex(route, ui.dock)
+    val position = animateFloatAsState(selected.toFloat(), tween(ui.slideMs), label = "Dock indicator")
     val highlighted by remember(position) { derivedStateOf { position.value.roundToInt() } }
     val colors = MaterialTheme.colorScheme
     Box(
@@ -110,7 +114,7 @@ private fun MusicDock(route: String?, offline: Boolean, navigate: (String) -> Un
         contentAlignment = Alignment.Center,
     ) {
         BoxWithConstraints(
-            Modifier.widthIn(max = 288.dp).fillMaxWidth()
+            Modifier.widthIn(max = ui.dockWidth.dp).fillMaxWidth()
                 .shadow(5.dp, CircleShape).clip(CircleShape)
                 .background(colors.surface).padding(horizontal = 4.dp),
             contentAlignment = Alignment.CenterStart,
@@ -118,15 +122,15 @@ private fun MusicDock(route: String?, offline: Boolean, navigate: (String) -> Un
             val slotWidth = constraints.maxWidth.toFloat() / tabs.size
             // The indicator moves independently so taps never resize or move their targets.
             Box(
-                Modifier.fillMaxWidth(1f / tabs.size).height(36.dp)
+                Modifier.fillMaxWidth(1f / tabs.size).height(ui.indicatorHeight.dp)
                     .offset { IntOffset((position.value * slotWidth).roundToInt(), 0) }
                     .padding(horizontal = 3.dp).background(colors.primary, CircleShape),
             )
             Row(Modifier.fillMaxWidth().selectableGroup()) {
-                tabs.forEachIndexed { index, tab ->
+                items.forEachIndexed { index, tab ->
                     val active = index == selected
                     Box(
-                        Modifier.weight(1f).height(48.dp).clip(CircleShape)
+                        Modifier.weight(1f).height(ui.dockHeight.dp).clip(CircleShape)
                             .selectable(selected = active, role = Role.Tab) {
                                 if (!active) navigate(tab.route)
                             },
@@ -135,7 +139,7 @@ private fun MusicDock(route: String?, offline: Boolean, navigate: (String) -> Un
                         Icon(
                             tab.icon,
                             if (offline && tab.route == "chat") "Chat, offline" else tab.label,
-                            modifier = Modifier.size(23.dp),
+                            modifier = Modifier.size(ui.iconSize.dp),
                             tint = if (index == highlighted) colors.onPrimary else colors.onSurfaceVariant,
                         )
                     }
@@ -150,7 +154,8 @@ fun GrooveRoot() {
     val context = LocalContext.current
     val container = (context.applicationContext as GrooveApp).container
     val mode by container.connectivity.mode.collectAsState()
-    CompositionLocalProvider(LocalGrooveContainer provides container, LocalOffline provides mode.offline) {
+    val ui by container.update.ui.state.collectAsState()
+    CompositionLocalProvider(LocalUiOptions provides ui.options, LocalGrooveContainer provides container, LocalOffline provides mode.offline) {
         val session by container.session.session.collectAsState()
         val theme by container.settings.theme.collectAsState()
         LaunchedEffect(session?.token, mode.offline) {

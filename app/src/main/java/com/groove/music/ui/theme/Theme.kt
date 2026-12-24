@@ -134,7 +134,12 @@ fun GrooveTheme(
         "system" -> isSystemInDarkTheme()
         else -> true
     }
-    val scheme = if (dark) DarkColors else LightColors
+    val baseColors = if (dark) DarkColors else LightColors
+    val scheme = when (com.groove.music.ui.LocalUiOptions.current.accent) {
+        "mint" -> baseColors.copy(primary = if (dark) Color(0xFFA2F6D7) else Color(0xFF006B53))
+        "peach" -> baseColors.copy(primary = if (dark) Color(0xFFFFCBAA) else Color(0xFF923E16))
+        else -> baseColors
+    }
     MaterialExpressiveTheme(
         colorScheme = scheme,
         motionScheme = MotionScheme.expressive(),
