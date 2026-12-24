@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.People
@@ -28,6 +29,7 @@ private enum class Creation(val route: String, val title: String, val icon: Imag
 
 @Composable
 internal fun QuickCreate(actions: List<String>, open: (String) -> Unit) {
+    val games = LocalGames.current
     val api = LocalGrooveContainer.current.api
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -46,6 +48,14 @@ internal fun QuickCreate(actions: List<String>, open: (String) -> Unit) {
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             actions.forEach { route ->
+                if (route == "games") {
+                    DropdownMenuItem(
+                        text = { Text("Games") },
+                        leadingIcon = { Icon(Icons.Rounded.SportsEsports, null) },
+                        onClick = { expanded = false; games.show() },
+                    )
+                    return@forEach
+                }
                 val action = Creation.entries.first { it.route == route }
                 DropdownMenuItem(
                     text = { Text("Create ${action.title}") },

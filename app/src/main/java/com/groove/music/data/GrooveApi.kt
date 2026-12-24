@@ -350,6 +350,14 @@ class GrooveApi(
     }
 
 
+    internal suspend fun gameFriends(): List<GameFriend> =
+        decode<GameFriends>(execute(request("/api/games/friends").build())).friends
+
+    internal suspend fun gamePresence(slug: String?, sessionId: String) {
+        val payload = json.encodeToString(mapOf("game" to slug, "session" to sessionId))
+        execute(request("/api/games/friends").post(payload.toRequestBody(jsonMedia)).build())
+    }
+
     fun chatFileUrl(fileId: String): String = "$baseUrl/api/chat/files/$fileId"
 
     internal suspend fun groups(id:String?):GroupState =

@@ -14,7 +14,7 @@ import kotlinx.serialization.json.jsonObject
 
 @Serializable
 internal data class UiOptions(
-    val quickCreate: List<String> = listOf("blend", "jam", "playlist"),
+    val quickCreate: List<String> = listOf("blend", "jam", "playlist", "games"),
     val dock: List<String> = listOf("home", "search", "chat", "library", "settings"),
     val dockWidth: Int = 288,
     val dockHeight: Int = 48,

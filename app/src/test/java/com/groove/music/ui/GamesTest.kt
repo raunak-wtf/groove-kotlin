@@ -1,0 +1,45 @@
+package com.groove.music.ui
+
+import com.groove.music.data.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.Assert.*
+import org.junit.Test
+
+class GamesTest {
+    private val host = "https://games.raunak.wtf"
+    private val list = GameCatalog.decode(javaClass.getResourceAsStream("/games.json")!!.bufferedReader().use { it.readText() })
+
+    @Test fun liveCatalogAndGuestRouting() {
+        assertEquals(5, list.size)
+        val chess = list.first { it.slug == "chess" }
+        val name = "A & B + १२"
+        val uri = chess.launch(name, "ABC123", false).toHttpUrl()
+        assertEquals("chess", uri.queryParameter("game"))
+        assertEquals(name, uri.queryParameter("name"))
+        assertEquals("ABC123", uri.queryParameter("room"))
+        val solo = list.first { it.slug == "blockcraft" }
+        assertEquals("landscape", solo.orientation)
+        assertEquals("solo", solo.launch(name, null, true).toHttpUrl().queryParameter("mode"))
+        assertTrue(runCatching { chess.copy(is_active = false).launch(name, null, false) }.isFailure)
+    }
+
+    @Test fun invitesAreCanonicalAndDoNotForwardAnotherPersonsName() {
+        val invite = GameLink("chess", "ABC123")
+        assertEquals(invite, GameLink.parse("https://pocket-play-rooms.lovable.app/game/chess/play?room=abc123&name=Alex"))
+        assertEquals(invite, GameLink.parse(invite.share()))
+        assertFalse(invite.share().contains("name="))
+        for (url in listOf("https://games.raunak.wtf.evil.invalid", "http://games.raunak.wtf",
+            "https://user@games.raunak.wtf", "https://games.raunak.wtf:8080")) {
+            assertNull(GameLink.parse("$url/game/chess/play?room=ABC123"))
+        }
+        for (code in listOf("abc", "1234567", "ABC123&room=XYZ456", "a%20b123")) {
+            assertNull(GameLink.parse("$host/games/play?game=chess&room=$code"))
+        }
+    }
+
+    @Test fun gamesUpdateIsGatedOnNativeSupport() {
+        val data = javaClass.getResourceAsStream("/ota-v3.json")!!.bufferedReader().use { it.readText() }
+        assertNull(verifiedUi(data, 51, 0))
+        assertTrue(requireNotNull(verifiedUi(data, 52, 0)).ui.quickCreate.contains("games"))
+    }
+}

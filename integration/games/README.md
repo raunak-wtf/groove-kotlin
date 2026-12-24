@@ -1,0 +1,14 @@
+# Games integration checks
+
+Install the matching Groove build on two Android devices and deploy the web backend for Friends. No database migration is needed. The native catalog uses https://games.raunak.wtf/games and caches a successful response for 15 minutes.
+
+Serve the included .well-known/assetlinks.json directly at https://games.raunak.wtf/.well-known/assetlinks.json with HTTP 200 and application/json. This file belongs to the games site. Android checks each domain independently. The alternate pocket-play-rooms.lovable.app host needs the same association to open automatically on supported devices. Check the signing fingerprint again before changing certificates. Until verification succeeds, use the in-chat Join button or Android Share to Groove.
+
+## Device acceptance
+
+1. Open + → Games. Confirm SVG artwork and player counts. Rotate from Chess to Blockcraft and verify that leaving restores the original orientation.
+2. In a mutual DM or a group, pick Start a game. Choose Chess, open the lobby and create a room. Tap Invite and confirm the recipient. If the room code was not captured, enter the six-character code shown by the lobby.
+3. Join from the other device. Check player names and real-time moves. Verify the same flow for an encrypted DM. Share a link outside Groove and confirm that it contains the room and game only.
+4. Start a song from the music note. Test pause, resume and skip without resetting the game. Check Back → Keep playing and Close → Leave.
+5. Enable activity sharing under Friends. Verify the second account sees the game without the room code. Disable sharing and check that activity disappears. A crashed session expires after 75 seconds. Friends refresh while visible every 30 seconds.
+6. Verify airplane mode, catalog failure, rejected room codes and an unavailable WebView. Game activity uses process-local storage like live chat. Multiple independent web processes require shared presence or routing to the same process.

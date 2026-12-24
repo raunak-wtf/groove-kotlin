@@ -1,4 +1,7 @@
 package com.groove.music.ui.screens
+import androidx.compose.material.icons.rounded.SportsEsports
+import com.groove.music.ui.LocalGames
+import com.groove.music.data.GameLink
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -810,6 +813,11 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
         data = data?.let { it.copy(messages = mergeChatMessages(it.messages, listOf(sent))) }
     }
     if (picking) ModalBottomSheet(onDismissRequest = { picking = false }) {
+        val games = LocalGames.current
+        if (canCompose) OptionRow(Icons.Rounded.SportsEsports, "Start a game") {
+            picking = false
+            games.show(chat = com.groove.music.ui.GameTarget(conversationId, data?.conversation?.user?.name ?: "chat"))
+        }
         OptionRow(Icons.Rounded.QueueMusic, "Start or share a Jam or Blend") {
             picking = false
             sharingMusic = true
@@ -1362,7 +1370,14 @@ private fun MessageRow(
                         Spacer(Modifier.height(6.dp))
                     }
                     val invite = remember(message.content) { MusicInvite.parse(message.content) }
-                    if (invite != null && !pickingMessages && message.id != "pending") {
+                    val link = remember(message.content) { GameLink.parse(message.content.trim()) }
+                    if (link != null && !pickingMessages && message.id != "pending") {
+                        val games = LocalGames.current
+                        OutlinedButton(onClick = { games.show(link) }) {
+                            Icon(Icons.Rounded.SportsEsports, null)
+                            Text(" Join ${link.slug.replace('-', ' ')} · ${link.room}")
+                        }
+                    } else if (invite != null && !pickingMessages && message.id != "pending") {
                         InviteCard(invite)
                     } else if (message.content.isNotBlank()) {
                         Text(message.content, style = MaterialTheme.typography.bodyMedium)

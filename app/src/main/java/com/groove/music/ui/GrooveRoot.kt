@@ -209,6 +209,15 @@ fun GrooveRoot() {
 
 @Composable
 private fun MainScaffold() {
+    val hub = remember { GameHub() }
+    CompositionLocalProvider(LocalGames provides hub) {
+        GrooveScaffold()
+        GameHost(hub)
+    }
+}
+
+@Composable
+private fun GrooveScaffold() {
     val container = LocalGrooveContainer.current
     val context = LocalContext.current
     val offline = LocalOffline.current

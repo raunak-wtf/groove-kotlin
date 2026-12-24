@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.groove.music",
+    "sha256_cert_fingerprints": ["77:37:3B:71:06:25:AF:B5:BE:B8:B2:EE:D4:09:EB:CB:EC:AB:2B:48:31:15:39:87:4C:5B:5F:E0:D3:B7:EC:79"]
+  }
+}]

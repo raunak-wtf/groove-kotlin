@@ -33,6 +33,7 @@ internal fun GroupChats(uid:String, exit:()->Unit) {
 
 @Composable
 private fun GroupPage(uid:String, id:String?, open:(String)->Unit, back:()->Unit) {
+    val games = com.groove.music.ui.LocalGames.current
     val api=LocalGrooveContainer.current.api
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     val scope=rememberCoroutineScope()
@@ -150,7 +151,13 @@ private fun GroupPage(uid:String, id:String?, open:(String)->Unit, back:()->Unit
                                 Text((if(post.announcement) "Announcement · " else "")+post.name,style=MaterialTheme.typography.labelLarge)
                                 val accent=MaterialTheme.colorScheme.primary
                                 val invite = remember(post.content) { MusicInvite.parse(post.content) }
-                                if (invite != null && post.options == null) InviteCard(invite)
+                                val game = remember(post.content) { GameLink.parse(post.content.trim()) }
+                                if (game != null && post.options == null) {
+                                    OutlinedButton({ games.show(game) }) {
+                                        Icon(Icons.Rounded.SportsEsports, null)
+                                        Text(" Join ${game.slug.replace('-', ' ')} · ${game.room}")
+                                    }
+                                } else if (invite != null && post.options == null) InviteCard(invite)
                                 else Text(buildAnnotatedString {
                                     append(post.content)
                                     Regex("@[A-Za-z0-9_]+").findAll(post.content).forEach {
@@ -171,8 +178,12 @@ private fun GroupPage(uid:String, id:String?, open:(String)->Unit, back:()->Unit
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Box {
                     var actions by remember { mutableStateOf(false) }
-                    IconButton({ actions=true }, enabled = !busy) { Icon(Icons.Rounded.Add,"Music and polls") }
+                    IconButton({ actions=true }, enabled = !busy) { Icon(Icons.Rounded.Add,"Games, music and polls") }
                     DropdownMenu(actions, { actions=false }) {
+                        DropdownMenuItem({ Text("Start a game") }, {
+                            actions = false
+                            games.show(chat = com.groove.music.ui.GameTarget(id, data.title, group = true))
+                        }, leadingIcon = { Icon(Icons.Rounded.SportsEsports, null) })
                         DropdownMenuItem({ Text("Jam or Blend") }, { actions=false; sharingMusic=true },
                             leadingIcon={ Icon(Icons.Rounded.QueueMusic,null) })
                         DropdownMenuItem({ Text("New poll") }, { actions=false; dialog="poll" },
