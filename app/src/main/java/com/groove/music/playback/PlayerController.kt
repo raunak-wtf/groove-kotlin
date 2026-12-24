@@ -55,6 +55,14 @@ class PlayerController(
     private val api = container.api
 
     private var controller: MediaController? = null
+    private var connecting = false
+    private val connectionListener = object : MediaController.Listener {
+        override fun onDisconnected(controller: MediaController) {
+            if (this@PlayerController.controller !== controller) return
+            this@PlayerController.controller = null
+            _state.update { it.copy(connected = false, isPlaying = false, isBuffering = false) }
+        }
+    }
     private val _state = MutableStateFlow(PlayerUiState(speed = settings.playbackSpeed.value))
     val state: StateFlow<PlayerUiState> = _state
 
@@ -154,7 +162,7 @@ class PlayerController(
     private var autoAdvance = false
     private var consecutiveSkips = 0
     private var pending: PendingPlay? = null
-    private data class PendingPlay(val songs: List<Song>, val index: Int, val positionMs: Long = 0L)
+    private data class PendingPlay(val songs: List<Song>, val index: Int, val positionMs: Long, val play: Boolean)
 
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -292,12 +300,15 @@ class PlayerController(
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun connect() {
-        if (controller != null) return
+        if (controller?.isConnected == true || connecting) return
+        connecting = true
+        controller = null
         val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
-        val future = MediaController.Builder(appContext, token).buildAsync()
+        val future = MediaController.Builder(appContext, token).setListener(connectionListener).buildAsync()
         future.addListener(
             {
-                runCatching { future.get() }.onSuccess { mediaController ->
+                connecting = false
+                runCatching { future.get().also { check(it.isConnected) } }.onSuccess { mediaController ->
                     controller = mediaController
                     mediaController.addListener(listener)
                     mediaController.setPlaybackSpeed(settings.playbackSpeed.value)
@@ -306,12 +317,13 @@ class PlayerController(
                     val waiting = pending
                     pending = null
                     if (waiting != null) {
-                        start(waiting.songs, waiting.index, waiting.positionMs)
+                        start(waiting.songs, waiting.index, waiting.positionMs, waiting.play)
                     } else {
                         restore()
                     }
                 }.onFailure { error ->
-                    _state.update { it.copy(error = error.message ?: "Player unavailable") }
+                    pending = null
+                    _state.update { it.copy(connected = false, error = error.message ?: "Player unavailable") }
                 }
             },
             ContextCompat.getMainExecutor(appContext),
@@ -379,8 +391,8 @@ class PlayerController(
             if (local.removed.isNotEmpty()) return start(local.songs, local.index, positionMs, play)
         }
         val c = controller
-        if (c == null) {
-            pending = PendingPlay(list, index, positionMs)
+        if (c == null || !c.isConnected) {
+            pending = PendingPlay(list, index, positionMs, play)
             connect()
             return
         }
@@ -482,13 +494,14 @@ class PlayerController(
     }
 
     fun togglePlayPause() {
-        val c = controller ?: return
-        if (c.mediaItemCount == 0) {
-            val saved = songs.ifEmpty { _state.value.queue }
+        val c = controller
+        if (c == null || !c.isConnected || c.mediaItemCount == 0) {
+            val snapshot = _state.value
+            val saved = songs.ifEmpty { snapshot.queue }
             if (saved.isNotEmpty()) {
-                start(saved, _state.value.currentIndex.coerceIn(0, saved.lastIndex))
-                return
-            }
+                start(saved, snapshot.currentIndex.coerceIn(0, saved.lastIndex), snapshot.positionMs)
+            } else connect()
+            return
         }
         val wasPlaying = c.isPlaying
         if (c.isPlaying) c.pause() else {
@@ -603,6 +616,7 @@ class PlayerController(
     }
 
     fun clear() {
+        pending = null
         setSleepTimer(SleepTimer.Off)
         clearedQueue = null
         playlistRequest.value = null

@@ -6,7 +6,6 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import android.content.Intent
@@ -44,20 +43,32 @@ class PlaybackService : MediaSessionService() {
         override fun onResume(owner: LifecycleOwner) = checkPlaybackNotification()
     }
 
-    // Give Media3 time to post normally. Only repair a missing card during active playback.
     private fun checkPlaybackNotification() {
-        if (player?.isPlaying != true || recovery?.isActive == true) return
+        val exo = player ?: return
+        val session = mediaSession ?: return
+        fun active() = mediaSession === session &&
+            wantsPlaybackCard(exo.currentMediaItem != null, exo.playWhenReady, exo.playbackState)
+        recovery?.cancel()
+        if (!active()) return
+        val manager = getSystemService(NotificationManager::class.java)
         recovery = lifecycleScope.launch {
-            delay(1000)
-            if (player?.isPlaying != true) return@launch
-            val manager = getSystemService(NotificationManager::class.java)
-            val missing = withContext(Dispatchers.IO) {
-                runCatching {
-                    manager.getNotificationChannel(PLAYBACK_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE &&
-                        manager.activeNotifications.none { it.id == PLAYBACK_ID && it.tag == null }
-                }.getOrDefault(false)
-            }
-            if (missing && player?.isPlaying == true && mediaSession != null) triggerNotificationUpdate()
+            restorePlaybackCard(
+                active = ::active,
+                missing = {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            manager.getNotificationChannel(PLAYBACK_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE &&
+                                manager.activeNotifications.none { it.id == PLAYBACK_ID && it.tag == null }
+                        }.getOrDefault(false)
+                    }
+                },
+                refresh = {
+                    // Media3 removes the session if its notification controller disconnects.
+                    // Reattach the same player without rebuilding its queue or restarting audio.
+                    if (!isSessionAdded(session)) addSession(session)
+                    triggerNotificationUpdate()
+                },
+            )
         }
     }
 
@@ -132,8 +143,13 @@ class PlaybackService : MediaSessionService() {
         }
         // The app controller can publish its optimistic queue before ExoPlayer receives it.
         exo.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) checkPlaybackNotification() else recovery?.cancel()
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (events.containsAny(
+                        Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                        Player.EVENT_MEDIA_ITEM_TRANSITION,
+                        Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    )
+                ) checkPlaybackNotification()
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -142,7 +158,6 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 refreshControls()
-                triggerNotificationUpdate()
             }
         })
         // Media3 owns position and transport updates. Only rebuild custom buttons on meaningful changes.
@@ -168,8 +183,8 @@ class PlaybackService : MediaSessionService() {
         ProcessLifecycleOwner.get().lifecycle.removeObserver(foreground)
         recovery?.cancel()
         mediaSession?.run {
-            player.release()
             release()
+            this@PlaybackService.player?.release()
         }
         val released = player
         mediaSession = null
