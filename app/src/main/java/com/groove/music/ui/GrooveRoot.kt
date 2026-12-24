@@ -280,6 +280,12 @@ private fun MainScaffold() {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        floatingActionButton = {
+            val actions = LocalUiOptions.current.quickCreate
+            if (!offline && tabs.any { it.route == route } && actions.isNotEmpty()) {
+                QuickCreate(actions) { destination -> navController.navigate(destination) }
+            }
+        },
         bottomBar = {
             Column {
                 GrooveTheme("dark") {

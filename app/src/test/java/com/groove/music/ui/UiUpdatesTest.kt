@@ -50,4 +50,15 @@ class UiUpdatesTest {
         assertEquals(0, dockIndex("playlist/42", order))
         assertEquals(1, dockIndex("chat/42", order))
     }
+
+    @Test fun signedCreateMenuOnlyAcceptsKnownActionsOnCompatibleBuilds() {
+        val signed = javaClass.getResourceAsStream("/ota-v2.json")!!.bufferedReader().use { it.readText() }
+        assertNull(verifiedUi(signed, 50, 0))
+        val ui = requireNotNull(verifiedUi(signed, 51, 1)).ui
+        assertEquals(listOf("blend", "jam", "playlist"), ui.quickCreate)
+        assertTrue(ui.copy(quickCreate = emptyList()).valid())
+        assertTrue(ui.copy(quickCreate = listOf("playlist", "jam")).valid())
+        assertFalse(ui.copy(quickCreate = listOf("jam", "jam")).valid())
+        assertFalse(ui.copy(quickCreate = listOf("settings")).valid())
+    }
 }

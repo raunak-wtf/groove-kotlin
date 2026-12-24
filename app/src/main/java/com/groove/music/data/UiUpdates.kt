@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonObject
 
 @Serializable
 internal data class UiOptions(
+    val quickCreate: List<String> = listOf("blend", "jam", "playlist"),
     val dock: List<String> = listOf("home", "search", "chat", "library", "settings"),
     val dockWidth: Int = 288,
     val dockHeight: Int = 48,
@@ -33,7 +34,8 @@ internal data class UiOptions(
 ) {
     fun valid(): Boolean {
         val defaults = UiOptions()
-        return dock.sorted() == defaults.dock.sorted() && dockWidth in 260..400 &&
+        return quickCreate.distinct() == quickCreate && defaults.quickCreate.containsAll(quickCreate) &&
+            dock.sorted() == defaults.dock.sorted() && dockWidth in 260..400 &&
             dockHeight in 48..64 && iconSize in 20..28 && indicatorHeight in 30..44 &&
             slideMs in 0..400 && accent in listOf("groove", "mint", "peach") &&
             miniCover in 36..52 && miniGap in 2..12 && previousFrom in 324..460 &&

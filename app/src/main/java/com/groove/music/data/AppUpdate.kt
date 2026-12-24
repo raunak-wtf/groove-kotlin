@@ -84,7 +84,7 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
             val now = android.os.SystemClock.elapsedRealtime()
             if (!manual && lastSuccess?.let { now - it < 60_000 } == true) return@withLock ""
             try {
-                val request = Request.Builder().url("$base/api/app/latest").build()
+                val request = Request.Builder().url("$base/api/app/latest?build=${BuildConfig.VERSION_CODE}").build()
                 val info = client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@use null
                     val source = response.body.source()

@@ -743,7 +743,7 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun InviteNameDialog(
+internal fun InviteNameDialog(
     title: String,
     fieldLabel: String,
     confirmLabel: String,
