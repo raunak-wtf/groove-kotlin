@@ -88,6 +88,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.groove.music.AppContainer
 import com.groove.music.ui.LocalOffline
+import com.groove.music.ui.LocalUiOptions
+import com.groove.music.ui.QuickCreate
 import com.groove.music.data.YouTubeQuality
 import com.groove.music.data.LyricsCache
 import com.groove.music.data.LyricsParser
@@ -110,7 +112,7 @@ import kotlin.math.max
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NowPlayingSheet(initialPage: String, onDismiss: () -> Unit) {
+fun NowPlayingSheet(initialPage: String, onDismiss: () -> Unit, onCreated: (String) -> Unit) {
     val container = LocalGrooveContainer.current
     val player = container.player
     val state by player.state.collectAsState()
@@ -185,6 +187,10 @@ fun NowPlayingSheet(initialPage: String, onDismiss: () -> Unit) {
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f),
                     )
+                    val actions = LocalUiOptions.current.quickCreate
+                    if (!LocalOffline.current && actions.isNotEmpty()) {
+                        QuickCreate(actions, inPlayer = true, open = onCreated)
+                    }
                     ListeningMenu(song, player) { view = "queue" }
                 }
                 Box(Modifier.weight(1f)) {

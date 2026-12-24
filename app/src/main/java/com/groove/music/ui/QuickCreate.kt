@@ -28,7 +28,7 @@ private enum class Creation(val route: String, val title: String, val icon: Imag
 }
 
 @Composable
-internal fun QuickCreate(actions: List<String>, open: (String) -> Unit) {
+internal fun QuickCreate(actions: List<String>, inPlayer: Boolean = false, open: (String) -> Unit) {
     val games = LocalGames.current
     val api = LocalGrooveContainer.current.api
     val context = LocalContext.current
@@ -37,7 +37,11 @@ internal fun QuickCreate(actions: List<String>, open: (String) -> Unit) {
     var selection by rememberSaveable { mutableStateOf<String?>(null) }
 
     Box {
-        FloatingActionButton(
+        if (inPlayer) {
+            IconButton(onClick = { expanded = true }) {
+                Icon(Icons.Rounded.Add, contentDescription = "Create")
+            }
+        } else FloatingActionButton(
             onClick = { expanded = true },
             modifier = Modifier.size(48.dp),
             shape = CircleShape,

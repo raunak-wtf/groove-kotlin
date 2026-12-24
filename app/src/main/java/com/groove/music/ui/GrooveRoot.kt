@@ -367,7 +367,10 @@ private fun GrooveScaffold() {
 
     playerPage?.let { page ->
         GrooveTheme("dark") {
-            NowPlayingSheet(initialPage = page, onDismiss = { playerPage = null })
+            NowPlayingSheet(initialPage = page, onDismiss = { playerPage = null }) { destination ->
+                playerPage = null
+                navController.navigate(destination)
+            }
         }
     }
 }

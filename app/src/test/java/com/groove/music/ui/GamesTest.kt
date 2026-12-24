@@ -37,6 +37,12 @@ class GamesTest {
         }
     }
 
+    @Test fun playbackMenuIncludesAllActions() {
+        val data = javaClass.getResourceAsStream("/ota-v4.json")!!.bufferedReader().use { it.readText() }
+        val actions = requireNotNull(verifiedUi(data, 53, 3)).ui.quickCreate
+        assertEquals(listOf("blend", "jam", "playlist", "games"), actions)
+    }
+
     @Test fun gamesUpdateIsGatedOnNativeSupport() {
         val data = javaClass.getResourceAsStream("/ota-v3.json")!!.bufferedReader().use { it.readText() }
         assertNull(verifiedUi(data, 51, 0))
