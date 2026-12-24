@@ -137,7 +137,7 @@ fun GrooveRoot() {
                         } else if (session == null) {
                             LoginScreen()
                         } else {
-                            MainScaffold()
+                            androidx.compose.runtime.key(session?.user?.id) { MainScaffold() }
                         }
                     }
                 }

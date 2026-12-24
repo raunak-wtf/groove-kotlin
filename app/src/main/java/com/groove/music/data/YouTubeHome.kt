@@ -2,6 +2,12 @@ package com.groove.music.data
 
 import com.metrolist.innertubex.pages.SongItem
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 internal fun SongItem.toGrooveSong(): Song? {
     if (!Regex("[A-Za-z0-9_-]{11}").matches(id) || title.isBlank()) return null
@@ -57,13 +63,13 @@ internal object YouTubeHome {
     }
 
     private suspend fun searchSection(query: String): List<Song> =
-        runCatching {
+        optionalFeed {
             withTimeoutOrNull(5000) { YouTubeSource.searchPublic(query, shortOnly = true) }.orEmpty()
                 .mapNotNull { it.asHomeSong() }
                 .filter { it.durationSec <= 0.0 || it.durationSec in 20.0..1800.0 }
                 .distinctBy { it.id }
                 .take(14)
-        }.getOrDefault(emptyList())
+        }.orEmpty()
 
     internal fun buildFeed(
         sections: List<Pair<String, List<Song>>>,
@@ -107,13 +113,22 @@ internal object YouTubeHome {
         } else {
             listOf(CuratedSection("YouTube picks", chipParams))
         }
-        val collected = mutableListOf<Pair<String, List<Song>>>()
+        val slots = Semaphore(2)
+        val updates = Mutex()
+        val collected = sortedMapOf<Int, List<Song>>()
         var latest = YouTubeHomeFeed()
-        for (section in queries) {
-            val songs = searchSection(section.query)
-            collected += section.title to songs
-            latest = buildFeed(collected)
-            onProgress(latest)
+        coroutineScope {
+            queries.forEachIndexed { index, section ->
+                launch {
+                    val songs = slots.withPermit { searchSection(section.query) }
+                    if (songs.isNotEmpty()) updates.withLock {
+                        // Show the first ready shelf and retain editorial order as others arrive.
+                        collected[index] = songs
+                        latest = buildFeed(collected.map { queries[it.key].title to it.value })
+                        onProgress(latest)
+                    }
+                }
+            }
         }
         return latest
     }

@@ -43,8 +43,8 @@ internal fun insertRecentSong(
  * played, downloaded or queued straight from search results. Everything the
  * TasteMaker learns from lives here.
  */
-class RecentSearchStore(context: Context, private val json: Json) {
-    private val prefs = context.getSharedPreferences("recent_search", Context.MODE_PRIVATE)
+class RecentSearchStore(context: Context, private val json: Json, suffix: String) {
+    private val prefs = context.getSharedPreferences("recent_search$suffix", Context.MODE_PRIVATE)
 
     private val _queries = MutableStateFlow(loadQueries())
     val queries: StateFlow<List<RecentQuery>> = _queries

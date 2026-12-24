@@ -31,8 +31,21 @@ class AppContainer(private val context: GrooveApp) {
     val okHttpClient = GrooveApi.defaultClient(session) { connectivity.offline }
     val api = GrooveApi(settings, session, okHttpClient, json) { connectivity.offline }
     val home = HomeRepository(api, session, json)
-    val recent = RecentSearchStore(context, json)
-    val taste = TasteMaker(recent, api, { connectivity.offline }) { downloads.downloads.value }
+    private var searches: Pair<String, RecentSearchStore>? = null
+    val recent: RecentSearchStore
+        @Synchronized get() {
+            val suffix = downloadSuffix(session.session.value?.user?.id, "")
+            return searches?.takeIf { it.first == suffix }?.second
+                ?: RecentSearchStore(context, json, suffix).also { searches = suffix to it }
+        }
+    private var recommendations: Pair<RecentSearchStore, TasteMaker>? = null
+    val taste: TasteMaker
+        @Synchronized get() {
+            val store = recent
+            return recommendations?.takeIf { it.first === store }?.second
+                ?: TasteMaker(store, api, { connectivity.offline }) { downloads.downloads.value }
+                    .also { recommendations = store to it }
+        }
     // Only an authenticated upgrade can attribute the original device-wide index.
     private val owners = context.getSharedPreferences("download_owners", Context.MODE_PRIVATE)
     private val originalOwner = owners.getString("original", null) ?: run {

@@ -119,32 +119,37 @@ fun HomeScreen() {
     var selectedMix by remember { mutableStateOf<HomeMix?>(null) }
     var taste by remember { mutableStateOf(emptyList<Song>()) }
 
-    suspend fun loadNetwork() {
-        runCatching {
-            container.home.load(Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) { updated ->
+    var request by remember { mutableStateOf(0) }
+    fun refresh() {
+        if (refreshing) return
+        refreshing = true
+        request++
+    }
+
+    LaunchedEffect(session?.token, request) {
+        try {
+            container.home.load(Calendar.getInstance().get(Calendar.HOUR_OF_DAY), force = request > 0) { updated ->
                 bundle = updated
+                loading = false
                 error = null
             }
-        }.onSuccess {
-            bundle = it
-            error = null
-        }.onFailure {
-            if (bundle == null) error = it.message ?: "Couldn’t load your home feed"
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            error = if (bundle == null) "Couldn’t load music. Check your connection."
+                else "Couldn’t refresh. Showing saved music."
+        } finally {
+            loading = false
+            refreshing = false
         }
     }
 
-    LaunchedEffect(Unit) {
-        val cached = withContext(Dispatchers.IO) { container.home.cached() }
-        if (cached != null) {
-            bundle = cached
-            loading = false
-        }
-        loadNetwork()
-        loading = false
+    LaunchedEffect(session?.token) {
         runCatching { container.taste.picks() }.onSuccess { taste = it }
     }
 
     LaunchedEffect(selectedChip) {
+        chipLoading = false
         val chip = selectedChip ?: run {
             chipFeed = null
             return@LaunchedEffect
@@ -172,15 +177,7 @@ fun HomeScreen() {
 
     PullToRefreshBox(
         isRefreshing = refreshing,
-        onRefresh = {
-            refreshing = true
-            selectedChip = null
-            view = "For you"
-            scope.launch {
-                loadNetwork()
-                refreshing = false
-            }
-        },
+        onRefresh = ::refresh,
         modifier = Modifier.fillMaxSize(),
     ) {
         when {
@@ -192,22 +189,16 @@ fun HomeScreen() {
             ) {
                 Text(error!!, color = MaterialTheme.colorScheme.error)
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = {
-                    loading = true
-                    scope.launch {
-                        loadNetwork()
-                        loading = false
-                    }
-                }) { Text("Try again") }
+                Button(onClick = { loading = true; refresh() }) { Text("Try again") }
             }
             else -> {
                 val data = bundle ?: HomeFeedBundle()
                 val yt = data.youtube
                 val groove = data.groove
-                val forYouPicks = interleave(
+                val forYouPicks = remember(groove, yt.quickPicks) { interleave(
                     (groove.recentPlays + groove.forYou + groove.trending).distinctBy { it.id },
                     yt.quickPicks,
-                ).take(16)
+                ).take(16) }
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 34.dp),
@@ -220,16 +211,13 @@ fun HomeScreen() {
                             userName = session?.user?.name,
                             userImage = session?.user?.image,
                             refreshing = refreshing,
-                            onRefresh = {
-                                refreshing = true
-                                selectedChip = null
-                                view = "For you"
-                                scope.launch {
-                                    loadNetwork()
-                                    refreshing = false
-                                }
-                            },
+                            onRefresh = ::refresh,
                         )
+                    }
+                    if (error != null) item {
+                        androidx.compose.material3.TextButton(onClick = ::refresh, modifier = Modifier.fillMaxWidth()) {
+                            Text("Couldn’t refresh. Showing saved music · Retry")
+                        }
                     }
                     item {
                         HomeChips(

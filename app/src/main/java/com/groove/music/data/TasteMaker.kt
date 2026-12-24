@@ -5,6 +5,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.pow
@@ -141,10 +143,11 @@ class TasteMaker(
         val recentIds = songs.mapTo(hashSetOf()) { it.song.id }
         val recentKeys = songs.mapTo(hashSetOf()) { key(it.song) }
 
+        val slots = Semaphore(2)
         val perSeed = coroutineScope {
             seeds.map { seed ->
                 async(Dispatchers.IO) {
-                    runCatching { candidates(seed) }.getOrDefault(emptyList())
+                    slots.withPermit { optionalFeed { candidates(seed) }.orEmpty() }
                 }
             }.awaitAll()
         }
@@ -163,12 +166,13 @@ class TasteMaker(
         // YouTubeSource.search tries the YouTube Music API first and falls back to
         // public results — the same path the song radio uses.
         val query = if (seed.artist) "${seed.term} songs" else seed.term
+        val source = optionalFeed { YouTubeSource.search(query) }.orEmpty()
         val youtube = if (seed.artist) {
-            MusicCatalog.artistPicks("", seed.term, YouTubeSource.search(query))
+            MusicCatalog.artistPicks("", seed.term, source)
         } else {
-            MusicCatalog.radioSingles("", YouTubeSource.search(query))
+            MusicCatalog.radioSingles("", source)
         }
-        val catalog = runCatching { api.search(seed.term).songs }.getOrDefault(emptyList())
+        val catalog = optionalFeed { api.search(seed.term).songs }.orEmpty()
         youtube.map { it.asSong() } + catalog
     }
 

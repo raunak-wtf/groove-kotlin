@@ -1,5 +1,8 @@
 package com.groove.music
 
+import com.groove.music.data.freshHomeData
+import com.groove.music.data.mergeHomeSections
+import com.groove.music.data.optionalFeed
 import com.groove.music.data.ArtistRef
 import com.groove.music.data.HomeFeed
 import com.groove.music.data.HomeFeedBundle
@@ -93,5 +96,23 @@ class YouTubeHomeTest {
         assertEquals(bundle.youtube.quickPicks.map { it.id }, decoded.youtube.quickPicks.map { it.id })
         assertEquals(bundle.mixes.first().songs.map { it.id }, decoded.mixes.first().songs.map { it.id })
         assertEquals(1234L, decoded.cachedAt)
+    }
+
+    @Test fun cacheExpiresAndRejectsClockRollback() {
+        assertTrue(freshHomeData(100, 159, 60))
+        assertTrue(!freshHomeData(100, 160, 60))
+        assertTrue(!freshHomeData(100, 99, 60))
+        assertTrue(!freshHomeData(0, 1, 60))
+    }
+
+    @Test fun partialUpdateKeepsUnavailableShelves() {
+        val old = YouTubeHome.buildFeed(listOf("A" to listOf(local("1","Old")), "B" to listOf(local("2","Keep"))))
+        val fresh = YouTubeHome.buildFeed(listOf("A" to listOf(local("3","New"))))
+        assertEquals(listOf("3","2"), mergeHomeSections(fresh, old).sections.map { it.songs.first().id })
+    }
+
+    @Test(expected = kotlinx.coroutines.CancellationException::class)
+    fun optionalRequestsRespectCancellation() {
+        kotlinx.coroutines.runBlocking { optionalFeed<Unit> { throw kotlinx.coroutines.CancellationException() } }
     }
 }

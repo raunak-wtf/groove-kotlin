@@ -3,6 +3,9 @@ package com.groove.music.data
 import android.os.Build
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -21,6 +24,20 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.util.concurrent.TimeUnit
+
+// Cancelling a screen or changing a search query should free the network slot too.
+internal suspend fun Call.readCatalogBody(): Pair<Int, String> = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            continuation.resumeWith(Result.failure(e))
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+            continuation.resumeWith(runCatching { response.use { it.code to it.body.string() } })
+        }
+    })
+}
 
 class EmailCodeRequired : IOException()
 
@@ -215,11 +232,18 @@ class GrooveApi(
         sessionStore.clear()
     }
 
-    suspend fun home(hour: Int): HomeFeed =
-        decode(execute(request("/api/home?hour=$hour").build()))
+    private suspend inline fun <reified T> catalog(path: String): T = withContext(Dispatchers.Default) {
+        val call = client.newCall(request(path).build())
+        call.timeout().timeout(15, TimeUnit.SECONDS)
+        val (code, body) = call.readCatalogBody()
+        if (code !in 200..299) throw ApiException(code, parseError(body, code))
+        decode<T>(body)
+    }
+
+    suspend fun home(hour: Int): HomeFeed = catalog("/api/home?hour=$hour")
 
     suspend fun search(query: String): SearchResponse =
-        decode(execute(request("/api/search?q=${urlEncode(query)}").build()))
+        catalog("/api/search?q=${urlEncode(query.trim().take(160))}")
 
     suspend fun releases(): List<Release> =
         decode<ReleaseList>(execute(request("/api/releases").build())).releases

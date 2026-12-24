@@ -45,4 +45,5 @@ data class HomeFeedBundle(
     val youtube: YouTubeHomeFeed = YouTubeHomeFeed(),
     val mixes: List<HomeMix> = emptyList(),
     val cachedAt: Long = 0L,
+    val youtubeAt: Long = 0L,
 )
