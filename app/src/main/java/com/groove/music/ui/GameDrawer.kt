@@ -26,14 +26,13 @@ import com.groove.music.data.*
 import kotlinx.coroutines.*
 
 internal val LocalGames = staticCompositionLocalOf<GameHub> { error("No game host") }
-internal data class GameTarget(val id: String, val name: String, val group: Boolean = false)
-internal data class GameSession(val game: Game, val room: String?, val solo: Boolean, val target: GameTarget?)
+@kotlinx.serialization.Serializable internal data class GameTarget(val id: String, val name: String, val group: Boolean = false)
+@kotlinx.serialization.Serializable internal data class GameSession(val game: Game, val room: String?, val solo: Boolean, val target: GameTarget?)
 
 internal class GameHub {
     var visible by mutableStateOf(false)
     var pending by mutableStateOf<GameLink?>(null)
     var target by mutableStateOf<GameTarget?>(null)
-    var session by mutableStateOf<GameSession?>(null)
     fun show(link: GameLink? = null, chat: GameTarget? = null) {
         target = chat
         pending = link
@@ -51,19 +50,17 @@ internal fun GameHost(hub: GameHub) {
     val activity = androidx.activity.compose.LocalActivity.current as? com.groove.music.MainActivity
     val incoming = activity?.gameInvite?.collectAsState()?.value
     val offline = LocalOffline.current
-    LaunchedEffect(incoming, hub.session, offline) {
-        if (incoming != null && hub.session == null && !offline) {
+    LaunchedEffect(incoming, offline) {
+        if (incoming != null && !offline) {
             activity.gameInvite.value = null
             hub.show(incoming)
         }
     }
     val prefs = remember { context.getSharedPreferences("games_options", 0) }
     val key = "presence-${user.id}"
+    val hasChrome = remember { chromeAvailable(context) }
+    var chrome by remember { mutableStateOf(chromePreferred(context)) }
     var sharing by remember(key) { mutableStateOf(prefs.getBoolean(key, false)) }
-    hub.session?.let { session ->
-        GamePlayer(session, user, sharing) { hub.session = null }
-        return
-    }
     if (!hub.visible) return
     var games by remember { mutableStateOf(emptyList<Game>()) }
     var failed by remember { mutableStateOf(false) }
@@ -73,7 +70,8 @@ internal fun GameHost(hub: GameHub) {
     var target by remember { mutableStateOf(hub.target) }
     fun start(game: Game, room: String? = null, solo: Boolean = false) {
         hub.visible = false
-        hub.session = GameSession(game, room, solo, if (solo) null else target)
+        val session = GameSession(game, room, solo, if (solo) null else target)
+        context.startActivity(GameActivity.intent(context, session, user.id))
     }
     LaunchedEffect(retry, offline) {
         if (offline) return@LaunchedEffect
@@ -103,6 +101,12 @@ internal fun GameHost(hub: GameHub) {
                 FilterChip(!friends, { friends = false }, { Text("Games") })
                 FilterChip(friends, { friends = true }, { Text("Friends") },
                     leadingIcon = { Icon(Icons.Rounded.People, null) })
+            }
+            if (hasChrome && !friends) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Use Chrome for games", Modifier.weight(1f))
+                    Switch(chrome, { chrome = it; prefs.edit().putBoolean("chrome", it).apply() })
+                }
             }
             when {
                 offline -> Text("Connect to the internet to play.")
@@ -160,7 +164,8 @@ internal fun GameHost(hub: GameHub) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if ("multiplayer" in game.modes) {
-                        Text("Your display name is shared with the game. Create a room in the lobby, then tap Invite.")
+                        Text(if (chrome) "Your display name is shared with the game. Tap ♫ in Chrome to invite friends or control music."
+                            else "Your display name is shared with the game. Create a room in the lobby, then tap Invite.")
                         Button({ start(game) }, Modifier.fillMaxWidth()) { Text("Open multiplayer lobby") }
                         OutlinedTextField(code, { code = it.uppercase().filter { c -> c in 'A'..'Z' || c in '0'..'9' }.take(6) },
                             label = { Text("Room code") }, singleLine = true)

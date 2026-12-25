@@ -9,6 +9,20 @@ class GamesTest {
     private val host = "https://games.raunak.wtf"
     private val list = GameCatalog.decode(javaClass.getResourceAsStream("/games.json")!!.bufferedReader().use { it.readText() })
 
+    @Test fun browserRoomUsesTheCurrentGameAndSurvivesHandoff() {
+        val game = list.first { it.slug == "chess" }
+        val original = GameSession(game, "ABC123", false, GameTarget("chat", "Team", true))
+        val json = kotlinx.serialization.json.Json
+        val restored = json.decodeFromString<GameSession>(json.encodeToString(original))
+        assertEquals(original, restored)
+        assertEquals("ABC123", restored.activeRoom(null))
+        assertEquals("DEF456", restored.activeRoom("$host/games/play?game=chess&room=def456"))
+        assertNull(restored.activeRoom("$host/games/play?game=chess"))
+        assertNull(restored.activeRoom("$host/games/play?game=ludo&room=ABC123"))
+        assertNull(restored.activeRoom("https://example.com/game/chess/play?room=ABC123"))
+        assertNull(restored.copy(solo = true).activeRoom("$host/game/chess/play?room=ABC123"))
+    }
+
     @Test fun builtInGameIsRestrictedToItsPlayRouteAndPublicAssets() {
         val play = "$host/games/play?game=blockcraft&mode=solo&name=Guest"
         assertEquals("arcade/play.html", BundledGames.asset(play, "blockcraft"))

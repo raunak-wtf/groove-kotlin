@@ -4,6 +4,15 @@ Install the matching Groove build on two Android devices and deploy the web back
 
 Serve the included .well-known/assetlinks.json directly at https://games.raunak.wtf/.well-known/assetlinks.json with HTTP 200 and application/json. This file belongs to the games site. Android checks each domain independently. The alternate pocket-play-rooms.lovable.app host needs the same association to open automatically on supported devices. Check the signing fingerprint again before changing certificates. Until verification succeeds, use the in-chat Join button or Android Share to Groove.
 
+## Chrome and embedded games (0.40.5)
+
+Groove uses a Chrome Custom Tab by default when stable Chrome is enabled. Turn off **Use Chrome for games** to use the built-in player. If Chrome cannot handle the launch, Groove falls back to that player. Browser and embedded storage are separate. Returning to the same engine restores its own guest profile.
+
+1. In Chrome mode launch a solo world, tap the music note or open **Groove music** from the tab menu, then choose a track. Confirm playback, pause, next, previous and returning to the same world.
+2. In a multiplayer lobby create a room, open **Music and invitations**, and send the code to the originating chat. Only room codes from trusted URLs for the selected game should be suggested. If Chrome omits the URL, enter the code shown by the game.
+3. Close the tab. Check that Groove returns to the previous screen and clears shared presence. Verify behavior with Chrome disabled and with embedded mode selected.
+4. The following checks apply to embedded mode. Chrome manages orientation, navigation, tab closing and browser storage in Chrome mode.
+
 ## Device acceptance
 
 1. Open + → Games. Confirm SVG artwork and player counts. Rotate from Chess to Blockcraft and verify that leaving restores the original orientation.
@@ -21,6 +30,6 @@ Serve the included .well-known/assetlinks.json directly at https://games.raunak.
 - Both modes use Android System WebView. On an obsolete engine or a device without WebGL 2, check Open in browser in the overflow menu. The browser should open the game once without reopening Groove. Browser storage is separate from the WebView guest profile.
 - Open the Chess lobby to check that games without a canvas finish loading. Disable the network during startup and check music controls stay accessible on the error screen.
 
-## Built-in client (0.40.4)
+## Built-in client
 
-The bundled files under `app/src/main/assets/arcade` come from `raunak-wtf/remix-of-pocket-arcade` commit `68b363c`. Follow that repository's Android WebView build instructions to regenerate them. No backend credentials or server code are needed. The local WebView serves only the five supported play routes and matching static assets. Multiplayer still needs a connection. For a new game or to compare a live fix, use **Game options → Reload from website**. Both modes should retain the same guest ID and display name.
+The files in `app/src/main/assets/arcade` were exported from `raunak-wtf/remix-of-pocket-arcade` commit `f996596`. In that checkout, enable `license: true` in the Vite build options. Copy this folder's `export-android.mjs` into the game's `scripts` directory. Run `bun install --frozen-lockfile`, `npm run build` and `node scripts/export-android.mjs` with Node 22. Replace the Android arcade assets with the output in `.output/android/arcade`, including notices. Only public browser files belong in the APK. Multiplayer requires an internet connection.

@@ -24,8 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.activity.compose.BackHandler
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.groove.music.data.*
 import java.util.UUID
@@ -34,7 +33,6 @@ import kotlinx.coroutines.*
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leave: () -> Unit) {
-    val app = LocalGrooveContainer.current
     val context = LocalContext.current
     val activity = LocalActivity.current
     val game = session.game
@@ -106,143 +104,130 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
             }
         }
     }
-    LaunchedEffect(resumed, sharing, failed, loading) {
-        if (!sharing || !resumed || failed || loading) return@LaunchedEffect
-        val id = UUID.randomUUID().toString()
-        try {
-            while (isActive && app.session.session.value?.user?.id == user.id) {
-                optionalFeed { app.api.gamePresence(game.slug, id) }
-                delay(30000)
-            }
-        } finally {
-            if (app.session.session.value?.user?.id == user.id) withContext(NonCancellable + Dispatchers.IO) {
-                optionalFeed { app.api.gamePresence(null, id) }
-            }
-        }
-    }
-    Dialog(onDismissRequest = { confirm = true }, properties = DialogProperties(
-        usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false,
-    )) {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ confirm = true }) { Icon(Icons.Rounded.Close, "Leave game") }
-                    Text(game.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (!session.solo) TextButton({
-                        withRoom { invite = true }
-                    }) {
-                        Icon(Icons.Rounded.PersonAdd, null)
-                        Text(" Invite")
-                    }
-                    MusicPicker()
-                    Box {
-                        IconButton({ options = true }) { Icon(Icons.Rounded.MoreVert, "Game options") }
-                        DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
-                            DropdownMenuItem(text = { Text("Reload game") }, onClick = {
+    GamePresence(game.slug, user.id, sharing && resumed && !failed && !loading)
+    BackHandler { confirm = true }
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ confirm = true }) { Icon(Icons.Rounded.Close, "Leave game") }
+                Text(game.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!session.solo) TextButton({
+                    withRoom { invite = true }
+                }) {
+                    Icon(Icons.Rounded.PersonAdd, null)
+                    Text(" Invite")
+                }
+                MusicPicker()
+                Box {
+                    IconButton({ options = true }) { Icon(Icons.Rounded.MoreVert, "Game options") }
+                    DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
+                        DropdownMenuItem(text = { Text("Reload game") }, onClick = {
+                            options = false
+                            withRoom { restart(framed) }
+                        })
+                        DropdownMenuItem(text = { Text(if (framed) "Reload in direct view" else "Reload in frame") }, onClick = {
+                            options = false
+                            withRoom { restart(!framed) }
+                        })
+                        if (canBundle) DropdownMenuItem(
+                            text = { Text(if (bundled) "Reload from website" else "Reload built-in version") },
+                            onClick = {
                                 options = false
-                                withRoom { restart(framed) }
-                            })
-                            DropdownMenuItem(text = { Text(if (framed) "Reload in direct view" else "Reload in frame") }, onClick = {
-                                options = false
-                                withRoom { restart(!framed) }
-                            })
-                            if (canBundle) DropdownMenuItem(
-                                text = { Text(if (bundled) "Reload from website" else "Reload built-in version") },
-                                onClick = {
-                                    options = false
-                                    withRoom { bundled = !bundled; restart(framed) }
-                                },
-                            )
-                            DropdownMenuItem(text = { Text("Open in browser") }, onClick = {
-                                options = false
-                                withRoom { openBrowser() }
-                            })
-                        }
+                                withRoom { bundled = !bundled; restart(framed) }
+                            },
+                        )
+                        DropdownMenuItem(text = { Text("Open in browser") }, onClick = {
+                            options = false
+                            withRoom { openBrowser() }
+                        })
                     }
                 }
-                if (loading && !failed) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (failed) {
-                    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Text(problem.orEmpty())
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button({ restart(framed) }) { Text("Retry") }
-                            OutlinedButton({ openBrowser() }) { Text("Open in browser") }
-                        }
+            }
+            if (loading && !failed) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (failed) {
+                Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Text(problem.orEmpty())
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button({ restart(framed) }) { Text("Retry") }
+                        OutlinedButton({ openBrowser() }) { Text("Open in browser") }
                     }
-                } else key(retry) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        factory = { context ->
-                            val useBundle = bundled
-                            val assets = context.assets
-                            WebView(context).apply {
-                                web = this
-                                settings.apply {
-                                    if (retry > 0) cacheMode = WebSettings.LOAD_NO_CACHE
-                                    javaScriptEnabled = true
-                                    useWideViewPort = true
-                                    domStorageEnabled = true
-                                    setSupportZoom(false)
-                                    builtInZoomControls = false
-                                    displayZoomControls = false
-                                    allowFileAccess = false
-                                    allowContentAccess = false
-                                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                    javaScriptCanOpenWindowsAutomatically = false
-                                }
-                                overScrollMode = View.OVER_SCROLL_NEVER
-                                webChromeClient = WebChromeClient()
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                                        if (useBundle) BundledGames.intercept(assets, request, game.slug) else null
+                }
+            } else key(retry) {
+                AndroidView(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    factory = { context ->
+                        val useBundle = bundled
+                        val assets = context.assets
+                        WebView(context).apply {
+                            web = this
+                            settings.apply {
+                                if (retry > 0) cacheMode = WebSettings.LOAD_NO_CACHE
+                                javaScriptEnabled = true
+                                mediaPlaybackRequiresUserGesture = false
+                                useWideViewPort = true
+                                domStorageEnabled = true
+                                setSupportZoom(false)
+                                builtInZoomControls = false
+                                displayZoomControls = false
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                javaScriptCanOpenWindowsAutomatically = false
+                            }
+                            overScrollMode = View.OVER_SCROLL_NEVER
+                            keepScreenOn = true
+                            isFocusableInTouchMode = true
+                            webChromeClient = WebChromeClient()
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                                    if (useBundle) BundledGames.intercept(assets, request, game.slug) else null
 
-                                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                                        val next = request.url.toString()
-                                        if (!gameOrigin(next)) return true
-                                        if (request.isForMainFrame && request.url.path == "/") {
-                                            confirm = true
-                                            return true
-                                        }
-                                        return false
-                                    }
-                                    override fun doUpdateVisitedHistory(view: WebView, value: String, reload: Boolean) {
-                                        if (web !== view || framed) return
-                                        val link = GameLink.parse(value, false)
-                                        room = link?.takeIf { it.slug == game.slug }?.room
-                                        if (gameOrigin(value) && android.net.Uri.parse(value).path == "/") leave()
-                                    }
-                                    override fun onPageFinished(view: WebView, value: String) {
-                                        if (web !== view) return
-                                        loading = false
-                                        if (gameOrigin(value)) view.evaluateJavascript(GAME_VIEWPORT, null)
-                                    }
-                                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                        if (web === view && request.isForMainFrame) problem = loadError
-                                    }
-                                    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
-                                        if (web === view && request.isForMainFrame) problem = loadError
-                                    }
-                                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                                        if (web === view) problem = "The game renderer stopped. Retry or open it in your browser."
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                    val next = request.url.toString()
+                                    if (!gameOrigin(next)) return true
+                                    if (request.isForMainFrame && request.url.path == "/") {
+                                        confirm = true
                                         return true
                                     }
+                                    return false
                                 }
-                                // Let Android measure the player after the orientation change first.
-                                doOnLayout {
-                                    if (web === this) {
-                                        if (framed) loadDataWithBaseURL(Uri.parse(url).buildUpon().path("/groove-embed/").clearQuery().fragment(null).build().toString(), gameFrame(url), "text/html", "UTF-8", url)
-                                        else loadUrl(url)
-                                    }
+                                override fun doUpdateVisitedHistory(view: WebView, value: String, reload: Boolean) {
+                                    if (web !== view || framed) return
+                                    val link = GameLink.parse(value, false)
+                                    room = link?.takeIf { it.slug == game.slug }?.room
+                                    if (gameOrigin(value) && android.net.Uri.parse(value).path == "/") leave()
+                                }
+                                override fun onPageFinished(view: WebView, value: String) {
+                                    if (web !== view) return
+                                    loading = false
+                                    if (gameOrigin(value)) view.evaluateJavascript(GAME_VIEWPORT, null)
+                                }
+                                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                                    if (web === view && request.isForMainFrame) problem = loadError
+                                }
+                                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
+                                    if (web === view && request.isForMainFrame) problem = loadError
+                                }
+                                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                    if (web === view) problem = "The game renderer stopped. Retry or open it in your browser."
+                                    return true
                                 }
                             }
-                        },
-                        onRelease = { view -> if (web === view) web = null; view.destroy() },
-                    )
-                }
-                PlayerControls()
+                            // Let Android measure the player after the orientation change first.
+                            doOnLayout {
+                                if (web === this) {
+                                    if (framed) loadDataWithBaseURL(Uri.parse(url).buildUpon().path("/groove-embed/").clearQuery().fragment(null).build().toString(), gameFrame(url), "text/html", "UTF-8", url)
+                                    else loadUrl(url)
+                                }
+                            }
+                        }
+                    },
+                    onRelease = { view -> if (web === view) web = null; view.destroy() },
+                )
             }
+            PlayerControls()
         }
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
@@ -254,7 +239,7 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
 }
 
 @Composable
-private fun PlayerControls() {
+internal fun PlayerControls() {
     val player = LocalGrooveContainer.current.player
     val playing by player.state.collectAsState()
     val song = playing.current ?: return
@@ -274,7 +259,7 @@ private fun PlayerControls() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GameInviteSheet(session: GameSession, user: User, room: String?, dismiss: () -> Unit) {
+internal fun GameInviteSheet(session: GameSession, user: User, room: String?, dismiss: () -> Unit) {
     val app = LocalGrooveContainer.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -338,7 +323,7 @@ private fun GameInviteSheet(session: GameSession, user: User, room: String?, dis
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MusicPicker() {
+internal fun MusicPicker() {
     var visible by remember { mutableStateOf(false) }
     IconButton({ visible = true }) { Icon(Icons.Rounded.MusicNote, "Choose music") }
     if (!visible) return
@@ -359,6 +344,26 @@ private fun MusicPicker() {
         LazyColumn(Modifier.fillMaxWidth().navigationBarsPadding()) {
             items(songs, key = { it.id }) { song ->
                 SongRow(song, { app.player.playSong(song, songs); visible = false })
+            }
+        }
+    }
+}
+
+
+@Composable
+internal fun GamePresence(slug: String, owner: String, enabled: Boolean) {
+    val app = LocalGrooveContainer.current
+    LaunchedEffect(enabled, owner, slug) {
+        if (!enabled) return@LaunchedEffect
+        val id = UUID.randomUUID().toString()
+        try {
+            while (isActive && app.session.session.value?.user?.id == owner) {
+                optionalFeed { app.api.gamePresence(slug, id) }
+                delay(30000)
+            }
+        } finally {
+            if (app.session.session.value?.user?.id == owner) withContext(NonCancellable + Dispatchers.IO) {
+                optionalFeed { app.api.gamePresence(null, id) }
             }
         }
     }

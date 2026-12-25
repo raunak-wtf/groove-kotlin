@@ -24,8 +24,8 @@ android {
         applicationId = "com.groove.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 56
-        versionName = "0.40.4"
+        versionCode = 57
+        versionName = "0.40.5"
         val baseUrl = (project.findProperty("GROOVE_BASE_URL") as String?)
             ?: "https://groove.raunak.wtf"
         buildConfigField("String", "GROOVE_BASE_URL", "\"$baseUrl\"")
@@ -109,6 +109,8 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-svg-android:3.7.0")
     implementation("io.coil-kt.coil3:coil-compose:3.7.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
+    implementation("androidx.browser:browser:1.8.0")
+    implementation("androidx.fragment:fragment:1.5.4")
     implementation("androidx.palette:palette-ktx:1.0.0")
     implementation(libs.tink)
     implementation("androidx.work:work-runtime-ktx:2.11.2")
