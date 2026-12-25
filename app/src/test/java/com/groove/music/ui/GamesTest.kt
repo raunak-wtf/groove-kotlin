@@ -9,6 +9,23 @@ class GamesTest {
     private val host = "https://games.raunak.wtf"
     private val list = GameCatalog.decode(javaClass.getResourceAsStream("/games.json")!!.bufferedReader().use { it.readText() })
 
+    @Test fun builtInGameIsRestrictedToItsPlayRouteAndPublicAssets() {
+        val play = "$host/games/play?game=blockcraft&mode=solo&name=Guest"
+        assertEquals("arcade/play.html", BundledGames.asset(play, "blockcraft"))
+        assertEquals("arcade/play.html", BundledGames.asset("$host/games/play?game=chess&room=ABC123", "chess"))
+        assertEquals("arcade/assets/index-A_x.js", BundledGames.asset("$host/assets/index-A_x.js", "chess"))
+        assertEquals("arcade/assets/games_.play-XX.js", BundledGames.asset("$host/assets/games_.play-XX.js", "chess"))
+        val client = java.io.File("src/main/assets/arcade/assets").listFiles().orEmpty()
+        assertTrue(client.isNotEmpty())
+        client.forEach { file -> assertEquals("arcade/assets/${file.name}", BundledGames.asset("$host/assets/${file.name}", "blockcraft")) }
+        assertNull(BundledGames.asset(play, "chess"))
+        assertNull(BundledGames.asset(play, "future-game"))
+        for (url in listOf("https://example.org/assets/index.js", "$host/assets/../private.js",
+            "$host/assets/sub/main.js", "$host/assets/x%2fy.js", "$host/api/session")) {
+            assertNull(BundledGames.asset(url, "blockcraft"))
+        }
+    }
+
     @Test fun framePreservesGameParametersAndOnlyLoadsTrustedGames() {
         val solo = list.first { it.slug == "blockcraft" }
         val url = solo.launch("A & B \"<test>", null, true)

@@ -1,0 +1,1 @@
+import{i as e,n as t,t as n}from"./jsx-runtime-Cltr0gcK.js";import{i as r,n as i}from"./guest-CWHQzeL6.js";var a=e(t()),o=n();function s(){let e=r();return(0,a.useEffect)(()=>{try{i()}catch{}e({to:`/`,replace:!0})},[e]),(0,o.jsx)(`div`,{className:`flex min-h-screen items-center justify-center text-sm text-muted-foreground`,children:`Setting your name…`})}export{s as component};

@@ -38,6 +38,8 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
     val context = LocalContext.current
     val activity = LocalActivity.current
     val game = session.game
+    val canBundle = BundledGames.supported(game.slug) && game.start_url.contains("/games/play?")
+    var bundled by remember(session) { mutableStateOf(canBundle) }
     var framed by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf(false) }
     var launchRoom by remember { mutableStateOf(session.room) }
@@ -144,6 +146,13 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                                 options = false
                                 withRoom { restart(!framed) }
                             })
+                            if (canBundle) DropdownMenuItem(
+                                text = { Text(if (bundled) "Reload from website" else "Reload built-in version") },
+                                onClick = {
+                                    options = false
+                                    withRoom { bundled = !bundled; restart(framed) }
+                                },
+                            )
                             DropdownMenuItem(text = { Text("Open in browser") }, onClick = {
                                 options = false
                                 withRoom { openBrowser() }
@@ -166,6 +175,8 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                     AndroidView(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         factory = { context ->
+                            val useBundle = bundled
+                            val assets = context.assets
                             WebView(context).apply {
                                 web = this
                                 settings.apply {
@@ -184,6 +195,9 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                                 overScrollMode = View.OVER_SCROLL_NEVER
                                 webChromeClient = WebChromeClient()
                                 webViewClient = object : WebViewClient() {
+                                    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                                        if (useBundle) BundledGames.intercept(assets, request, game.slug) else null
+
                                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                         val next = request.url.toString()
                                         if (!gameOrigin(next)) return true

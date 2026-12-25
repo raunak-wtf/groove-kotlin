@@ -20,3 +20,7 @@ Serve the included .well-known/assetlinks.json directly at https://games.raunak.
 - Throttle startup beyond 25 seconds. The WebView must stay mounted. Use the overflow menu to reload in a frame, then switch back to direct view. Confirm guest identity, music controls and invitation room detection in both modes. Reload should bypass the WebView cache.
 - Both modes use Android System WebView. On an obsolete engine or a device without WebGL 2, check Open in browser in the overflow menu. The browser should open the game once without reopening Groove. Browser storage is separate from the WebView guest profile.
 - Open the Chess lobby to check that games without a canvas finish loading. Disable the network during startup and check music controls stay accessible on the error screen.
+
+## Built-in client (0.40.4)
+
+The bundled files under `app/src/main/assets/arcade` come from `raunak-wtf/remix-of-pocket-arcade` commit `68b363c`. Follow that repository's Android WebView build instructions to regenerate them. No backend credentials or server code are needed. The local WebView serves only the five supported play routes and matching static assets. Multiplayer still needs a connection. For a new game or to compare a live fix, use **Game options → Reload from website**. Both modes should retain the same guest ID and display name.
