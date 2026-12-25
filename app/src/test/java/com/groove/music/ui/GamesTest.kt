@@ -9,14 +9,16 @@ class GamesTest {
     private val host = "https://games.raunak.wtf"
     private val list = GameCatalog.decode(javaClass.getResourceAsStream("/games.json")!!.bufferedReader().use { it.readText() })
 
-    @Test fun loadingRequiresRenderedContent() {
-        for (result in listOf(null, "null", "\"waiting\"", "\"controls\"")) {
-            assertEquals(Startup.Waiting, gameStartup(result, needsWorld = true))
-        }
-        assertEquals(Startup.Ready, gameStartup("\"controls\"", needsWorld = false))
-        assertEquals(Startup.Ready, gameStartup("\"canvas\"", needsWorld = true))
-        assertEquals(Startup.Legacy, gameStartup("\"legacy\"", needsWorld = true))
-        assertEquals(Startup.Graphics, gameStartup("\"graphics\"", needsWorld = true))
+    @Test fun framePreservesGameParametersAndOnlyLoadsTrustedGames() {
+        val solo = list.first { it.slug == "blockcraft" }
+        val url = solo.launch("A & B \"<test>", null, true)
+        val frame = gameFrame(url)
+        assertTrue(frame.contains("mode=solo"))
+        assertFalse(frame.contains("<test>"))
+        assertEquals(url, frame.substringAfter("src=\"").substringBefore("\"").replace("&amp;", "&"))
+        assertTrue(gameFrame(solo.launch("A", "ABC123", false)).contains("room=ABC123"))
+        assertTrue(runCatching { gameFrame("https://example.org/games/play?game=chess") }.isFailure)
+        assertTrue(runCatching { gameFrame("javascript:alert(1)") }.isFailure)
     }
 
     @Test fun liveCatalogAndGuestRouting() {

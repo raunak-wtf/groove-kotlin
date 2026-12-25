@@ -17,5 +17,6 @@ Serve the included .well-known/assetlinks.json directly at https://games.raunak.
 
 - Launch solo in landscape on a 1024 × 600 tablet with the mini-player visible. Confirm the canvas fills the space between the two bars and touch controls work. Repeat after closing and reopening the game.
 - On WebViews without dynamic viewport units, check the world still has a nonzero height after rotation. The compatibility rule applies to the game's existing Tailwind height classes.
-- With WebGL disabled or an obsolete WebView, confirm an actionable error appears. When scripts fail to load, wait 25 seconds in the foreground and check Retry and Open in browser. Retry should bypass the WebView cache. The browser should open the game once without reopening Groove. Browser storage is separate from the WebView guest profile.
+- Throttle startup beyond 25 seconds. The WebView must stay mounted. Use the overflow menu to reload in a frame, then switch back to direct view. Confirm guest identity, music controls and invitation room detection in both modes. Reload should bypass the WebView cache.
+- Both modes use Android System WebView. On an obsolete engine or a device without WebGL 2, check Open in browser in the overflow menu. The browser should open the game once without reopening Groove. Browser storage is separate from the WebView guest profile.
 - Open the Chess lobby to check that games without a canvas finish loading. Disable the network during startup and check music controls stay accessible on the error screen.

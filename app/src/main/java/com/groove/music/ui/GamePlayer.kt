@@ -8,6 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import android.content.pm.ActivityInfo
 import android.view.View
 import android.webkit.*
+import androidx.core.view.doOnLayout
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,7 +38,10 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
     val context = LocalContext.current
     val activity = LocalActivity.current
     val game = session.game
-    val url = remember(session) { game.launch(user.name, session.room, session.solo) }
+    var framed by remember { mutableStateOf(false) }
+    var options by remember { mutableStateOf(false) }
+    var launchRoom by remember { mutableStateOf(session.room) }
+    val url = remember(session, launchRoom) { game.launch(user.name, launchRoom, session.solo) }
     var room by remember { mutableStateOf(session.room) }
     var confirm by remember { mutableStateOf(false) }
     var invite by remember { mutableStateOf(false) }
@@ -59,28 +63,45 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
         web?.onResume()
         onPauseOrDispose { resumed = false; web?.onPause() }
     }
-    LaunchedEffect(web, resumed, loading, failed) {
-        val view = web ?: return@LaunchedEffect
-        if (!resumed || !loading || failed) return@LaunchedEffect
-        val needsWorld = session.solo && game.slug == "blockcraft"
-        val status = withTimeoutOrNull(25000L) {
-            var result = Startup.Waiting
-            while (result == Startup.Waiting) {
-                delay(450)
-                if (!gameOrigin(view.url.orEmpty())) continue
-                val value = suspendCancellableCoroutine<String?> { continuation ->
-                    view.evaluateJavascript(GAME_PROBE) { continuation.resumeWith(Result.success(it)) }
-                }
-                result = gameStartup(value, needsWorld)
-            }
-            result
+    fun restart(inFrame: Boolean) {
+        launchRoom = room ?: launchRoom
+        framed = inFrame
+        problem = null
+        loading = true
+        retry++
+    }
+    fun openBrowser() {
+        // Explicit browser selection avoids dispatching verified game links back into Groove.
+        val generic = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/"))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+        val browsers = context.packageManager.queryIntentActivities(generic, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+            .map { it.activityInfo.packageName }.distinct().filterNot { it == context.packageName }
+        val launch = game.launch(user.name, room ?: launchRoom, session.solo)
+        val targets = browsers.map { Intent(Intent.ACTION_VIEW, Uri.parse(launch)).setPackage(it) }
+        try {
+            if (targets.isEmpty()) throw android.content.ActivityNotFoundException()
+            context.startActivity(if (targets.size == 1) targets.first() else
+                Intent.createChooser(targets.first(), "Open game").putExtra(Intent.EXTRA_INITIAL_INTENTS, targets.drop(1).toTypedArray()))
+            leave()
+        } catch (_: android.content.ActivityNotFoundException) {
+            problem = "Install or update a browser to open this game."
         }
-        if (web !== view || problem != null) return@LaunchedEffect
-        when (status) {
-            Startup.Ready -> loading = false
-            Startup.Legacy -> problem = "Update Android System WebView or Chrome to run this game."
-            Startup.Graphics -> problem = "Blockcraft couldn’t start WebGL 2. Try Chrome or update Android System WebView."
-            else -> problem = "The game didn’t start. Retry or open it in your browser."
+    }
+    // Read the current SPA route only when needed. The room may have been created
+    // after the initial page load, including inside the same-origin iframe.
+    fun withRoom(action: () -> Unit) {
+        val view = web
+        if (view == null || !framed) {
+            view?.url?.let { GameLink.parse(it) }?.takeIf { it.slug == game.slug }?.let { room = it.room }
+            action()
+            return
+        }
+        view.evaluateJavascript("document.getElementById('game')?.contentWindow.location.href") { result ->
+            if (web === view) {
+                val value = runCatching { org.json.JSONTokener(result).nextValue() as String }.getOrNull()
+                value?.let { GameLink.parse(it, false) }?.takeIf { it.slug == game.slug }?.let { room = it.room }
+                action()
+            }
         }
     }
     LaunchedEffect(resumed, sharing, failed, loading) {
@@ -106,14 +127,29 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                     IconButton({ confirm = true }) { Icon(Icons.Rounded.Close, "Leave game") }
                     Text(game.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (!session.solo) TextButton({
-                        // A single-page lobby can update history without a new page load.
-                        web?.url?.let { GameLink.parse(it) }?.takeIf { it.slug == game.slug }?.let { room = it.room }
-                        invite = true
+                        withRoom { invite = true }
                     }) {
                         Icon(Icons.Rounded.PersonAdd, null)
                         Text(" Invite")
                     }
                     MusicPicker()
+                    Box {
+                        IconButton({ options = true }) { Icon(Icons.Rounded.MoreVert, "Game options") }
+                        DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
+                            DropdownMenuItem(text = { Text("Reload game") }, onClick = {
+                                options = false
+                                withRoom { restart(framed) }
+                            })
+                            DropdownMenuItem(text = { Text(if (framed) "Reload in direct view" else "Reload in frame") }, onClick = {
+                                options = false
+                                withRoom { restart(!framed) }
+                            })
+                            DropdownMenuItem(text = { Text("Open in browser") }, onClick = {
+                                options = false
+                                withRoom { openBrowser() }
+                            })
+                        }
+                    }
                 }
                 if (loading && !failed) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (failed) {
@@ -122,24 +158,8 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                         Text(problem.orEmpty())
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button({ problem = null; loading = true; retry++ }) { Text("Retry") }
-                            OutlinedButton({
-                                // Explicit browser selection avoids dispatching verified game links back into Groove.
-                                val generic = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/"))
-                                    .addCategory(Intent.CATEGORY_BROWSABLE)
-                                val browsers = context.packageManager.queryIntentActivities(generic, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
-                                    .map { it.activityInfo.packageName }.distinct().filterNot { it == context.packageName }
-                                val launch = game.launch(user.name, room ?: session.room, session.solo)
-                                val targets = browsers.map { Intent(Intent.ACTION_VIEW, Uri.parse(launch)).setPackage(it) }
-                                try {
-                                    if (targets.isEmpty()) throw android.content.ActivityNotFoundException()
-                                    context.startActivity(if (targets.size == 1) targets.first() else
-                                        Intent.createChooser(targets.first(), "Open game").putExtra(Intent.EXTRA_INITIAL_INTENTS, targets.drop(1).toTypedArray()))
-                                    leave()
-                                } catch (_: android.content.ActivityNotFoundException) {
-                                    problem = "Install or update a browser to open this game."
-                                }
-                            }) { Text("Open in browser") }
+                            Button({ restart(framed) }) { Text("Retry") }
+                            OutlinedButton({ openBrowser() }) { Text("Open in browser") }
                         }
                     }
                 } else key(retry) {
@@ -151,6 +171,7 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                                 settings.apply {
                                     if (retry > 0) cacheMode = WebSettings.LOAD_NO_CACHE
                                     javaScriptEnabled = true
+                                    useWideViewPort = true
                                     domStorageEnabled = true
                                     setSupportZoom(false)
                                     builtInZoomControls = false
@@ -161,6 +182,7 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                                     javaScriptCanOpenWindowsAutomatically = false
                                 }
                                 overScrollMode = View.OVER_SCROLL_NEVER
+                                webChromeClient = WebChromeClient()
                                 webViewClient = object : WebViewClient() {
                                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                         val next = request.url.toString()
@@ -172,9 +194,15 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                                         return false
                                     }
                                     override fun doUpdateVisitedHistory(view: WebView, value: String, reload: Boolean) {
+                                        if (web !== view || framed) return
                                         val link = GameLink.parse(value, false)
                                         room = link?.takeIf { it.slug == game.slug }?.room
                                         if (gameOrigin(value) && android.net.Uri.parse(value).path == "/") leave()
+                                    }
+                                    override fun onPageFinished(view: WebView, value: String) {
+                                        if (web !== view) return
+                                        loading = false
+                                        if (gameOrigin(value)) view.evaluateJavascript(GAME_VIEWPORT, null)
                                     }
                                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                                         if (web === view && request.isForMainFrame) problem = loadError
@@ -187,7 +215,13 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                                         return true
                                     }
                                 }
-                                loadUrl(url)
+                                // Let Android measure the player after the orientation change first.
+                                doOnLayout {
+                                    if (web === this) {
+                                        if (framed) loadDataWithBaseURL(Uri.parse(url).buildUpon().path("/groove-embed/").clearQuery().fragment(null).build().toString(), gameFrame(url), "text/html", "UTF-8", url)
+                                        else loadUrl(url)
+                                    }
+                                }
                             }
                         },
                         onRelease = { view -> if (web === view) web = null; view.destroy() },
