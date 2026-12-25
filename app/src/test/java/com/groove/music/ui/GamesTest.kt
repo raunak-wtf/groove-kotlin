@@ -9,6 +9,16 @@ class GamesTest {
     private val host = "https://games.raunak.wtf"
     private val list = GameCatalog.decode(javaClass.getResourceAsStream("/games.json")!!.bufferedReader().use { it.readText() })
 
+    @Test fun loadingRequiresRenderedContent() {
+        for (result in listOf(null, "null", "\"waiting\"", "\"controls\"")) {
+            assertEquals(Startup.Waiting, gameStartup(result, needsWorld = true))
+        }
+        assertEquals(Startup.Ready, gameStartup("\"controls\"", needsWorld = false))
+        assertEquals(Startup.Ready, gameStartup("\"canvas\"", needsWorld = true))
+        assertEquals(Startup.Legacy, gameStartup("\"legacy\"", needsWorld = true))
+        assertEquals(Startup.Graphics, gameStartup("\"graphics\"", needsWorld = true))
+    }
+
     @Test fun liveCatalogAndGuestRouting() {
         assertEquals(5, list.size)
         val chess = list.first { it.slug == "chess" }

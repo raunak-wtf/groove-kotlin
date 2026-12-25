@@ -2,6 +2,9 @@ package com.groove.music.ui
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import android.content.pm.ActivityInfo
 import android.view.View
 import android.webkit.*
@@ -31,13 +34,16 @@ import kotlinx.coroutines.*
 @Composable
 internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leave: () -> Unit) {
     val app = LocalGrooveContainer.current
+    val context = LocalContext.current
     val activity = LocalActivity.current
     val game = session.game
     val url = remember(session) { game.launch(user.name, session.room, session.solo) }
     var room by remember { mutableStateOf(session.room) }
     var confirm by remember { mutableStateOf(false) }
     var invite by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val failed = problem != null
+    val loadError = "Couldn’t load the game. Check your connection and try again."
     var loading by remember { mutableStateOf(true) }
     var retry by remember { mutableIntStateOf(0) }
     var resumed by remember { mutableStateOf(false) }
@@ -53,8 +59,32 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
         web?.onResume()
         onPauseOrDispose { resumed = false; web?.onPause() }
     }
-    LaunchedEffect(resumed, sharing, failed) {
-        if (!sharing || !resumed || failed) return@LaunchedEffect
+    LaunchedEffect(web, resumed, loading, failed) {
+        val view = web ?: return@LaunchedEffect
+        if (!resumed || !loading || failed) return@LaunchedEffect
+        val needsWorld = session.solo && game.slug == "blockcraft"
+        val status = withTimeoutOrNull(25000L) {
+            var result = Startup.Waiting
+            while (result == Startup.Waiting) {
+                delay(450)
+                if (!gameOrigin(view.url.orEmpty())) continue
+                val value = suspendCancellableCoroutine<String?> { continuation ->
+                    view.evaluateJavascript(GAME_PROBE) { continuation.resumeWith(Result.success(it)) }
+                }
+                result = gameStartup(value, needsWorld)
+            }
+            result
+        }
+        if (web !== view || problem != null) return@LaunchedEffect
+        when (status) {
+            Startup.Ready -> loading = false
+            Startup.Legacy -> problem = "Update Android System WebView or Chrome to run this game."
+            Startup.Graphics -> problem = "Blockcraft couldn’t start WebGL 2. Try Chrome or update Android System WebView."
+            else -> problem = "The game didn’t start. Retry or open it in your browser."
+        }
+    }
+    LaunchedEffect(resumed, sharing, failed, loading) {
+        if (!sharing || !resumed || failed || loading) return@LaunchedEffect
         val id = UUID.randomUUID().toString()
         try {
             while (isActive && app.session.session.value?.user?.id == user.id) {
@@ -87,8 +117,30 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                 }
                 if (loading && !failed) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (failed) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Button({ failed = false; loading = true; retry++ }) { Text("Couldn’t load game · Retry") }
+                    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        Text(problem.orEmpty())
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Button({ problem = null; loading = true; retry++ }) { Text("Retry") }
+                            OutlinedButton({
+                                // Explicit browser selection avoids dispatching verified game links back into Groove.
+                                val generic = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.invalid/"))
+                                    .addCategory(Intent.CATEGORY_BROWSABLE)
+                                val browsers = context.packageManager.queryIntentActivities(generic, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+                                    .map { it.activityInfo.packageName }.distinct().filterNot { it == context.packageName }
+                                val launch = game.launch(user.name, room ?: session.room, session.solo)
+                                val targets = browsers.map { Intent(Intent.ACTION_VIEW, Uri.parse(launch)).setPackage(it) }
+                                try {
+                                    if (targets.isEmpty()) throw android.content.ActivityNotFoundException()
+                                    context.startActivity(if (targets.size == 1) targets.first() else
+                                        Intent.createChooser(targets.first(), "Open game").putExtra(Intent.EXTRA_INITIAL_INTENTS, targets.drop(1).toTypedArray()))
+                                    leave()
+                                } catch (_: android.content.ActivityNotFoundException) {
+                                    problem = "Install or update a browser to open this game."
+                                }
+                            }) { Text("Open in browser") }
+                        }
                     }
                 } else key(retry) {
                     AndroidView(
@@ -97,6 +149,7 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                             WebView(context).apply {
                                 web = this
                                 settings.apply {
+                                    if (retry > 0) cacheMode = WebSettings.LOAD_NO_CACHE
                                     javaScriptEnabled = true
                                     domStorageEnabled = true
                                     setSupportZoom(false)
@@ -123,22 +176,21 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                                         room = link?.takeIf { it.slug == game.slug }?.room
                                         if (gameOrigin(value) && android.net.Uri.parse(value).path == "/") leave()
                                     }
-                                    override fun onPageFinished(view: WebView, value: String) { loading = false }
                                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                        if (request.isForMainFrame) failed = true
+                                        if (web === view && request.isForMainFrame) problem = loadError
                                     }
                                     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
-                                        if (request.isForMainFrame) failed = true
+                                        if (web === view && request.isForMainFrame) problem = loadError
                                     }
                                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                                        failed = true
+                                        if (web === view) problem = "The game renderer stopped. Retry or open it in your browser."
                                         return true
                                     }
                                 }
                                 loadUrl(url)
                             }
                         },
-                        onRelease = { view -> web = null; view.destroy() },
+                        onRelease = { view -> if (web === view) web = null; view.destroy() },
                     )
                 }
                 PlayerControls()

@@ -12,3 +12,10 @@ Serve the included .well-known/assetlinks.json directly at https://games.raunak.
 4. Start a song from the music note. Test pause, resume and skip without resetting the game. Check Back → Keep playing and Close → Leave.
 5. Enable activity sharing under Friends. Verify the second account sees the game without the room code. Disable sharing and check that activity disappears. A crashed session expires after 75 seconds. Friends refresh while visible every 30 seconds.
 6. Verify airplane mode, catalog failure, rejected room codes and an unavailable WebView. Game activity uses process-local storage like live chat. Multiple independent web processes require shared presence or routing to the same process.
+
+## Blockcraft startup regression
+
+- Launch solo in landscape on a 1024 × 600 tablet with the mini-player visible. Confirm the canvas fills the space between the two bars and touch controls work. Repeat after closing and reopening the game.
+- On WebViews without dynamic viewport units, check the world still has a nonzero height after rotation. The compatibility rule applies to the game's existing Tailwind height classes.
+- With WebGL disabled or an obsolete WebView, confirm an actionable error appears. When scripts fail to load, wait 25 seconds in the foreground and check Retry and Open in browser. Retry should bypass the WebView cache. The browser should open the game once without reopening Groove. Browser storage is separate from the WebView guest profile.
+- Open the Chess lobby to check that games without a canvas finish loading. Disable the network during startup and check music controls stay accessible on the error screen.
