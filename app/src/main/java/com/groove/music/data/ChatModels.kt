@@ -164,10 +164,10 @@ data class ChatOpened(val id: String)
 @Serializable
 internal data class HandleAvailability(val available: Boolean? = null)
 
-private val handlePattern = Regex("[a-z][a-z0-9_]{3,30}[a-z0-9]")
+private val handlePattern = Regex("[a-z][a-z0-9_]{2,30}[a-z0-9]")
 private val reservedHandles = setOf("admin","administrator","groove","help","official","root","staff","support","system")
 internal fun chatHandleError(handle: String): String? = when {
-    handle.length !in 5..32 -> "Use 5–32 letters, numbers or underscores."
+    handle.length !in 4..32 -> "Use 4–32 letters, numbers or underscores."
     !handlePattern.matches(handle) -> "Start with a letter, use a–z, 0–9 or _, and end with a letter or number."
     "__" in handle -> "Use one underscore at a time."
     handle in reservedHandles -> "This username is reserved."

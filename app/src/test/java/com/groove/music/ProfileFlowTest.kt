@@ -12,8 +12,8 @@ class ProfileFlowTest {
     }
 
     @Test fun handleRulesMatchTheServer() {
-        listOf("alice", "a1234", "alice_22", "z".repeat(32)).forEach { assertNull(chatHandleError(it)) }
-        listOf("alice_", "alice__22", "admin", "official", "1name", "four", "abc de", "z".repeat(33))
+        listOf("tanu", "alice", "a1234", "alice_22", "z".repeat(32)).forEach { assertNull(chatHandleError(it)) }
+        listOf("alice_", "alice__22", "admin", "official", "1name", "abc", "help", "root", "abc de", "z".repeat(33))
             .forEach { assertNotNull(chatHandleError(it)) }
     }
 

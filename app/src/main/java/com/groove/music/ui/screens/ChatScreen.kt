@@ -169,6 +169,7 @@ private fun ChatInbox(onOpenConversation: (String) -> Unit) {
     var refreshing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<ChatConversation?>(null) }
+    var suggestedHandle by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<ChatContact>?>(null) }
@@ -318,16 +319,18 @@ private fun ChatInbox(onOpenConversation: (String) -> Unit) {
         ) { Text("Groups & invitations") }
 
         if ((profileLoaded && profile == null) || editing) {
-            ChatProfileEditor(profile, session?.user ?: return, onSaved = { saved ->
+            ChatProfileEditor(profile, session?.user ?: return, suggestedHandle = suggestedHandle, onSaved = { saved ->
                 profile = saved
                 profileLoaded = true
                 editing = false
+                suggestedHandle = null
+                searchQuery = ""
                 error = null
                 scope.launch {
                     rememberProfile(saved)
                     load()
                 }
-            }, cancel = { editing = false })
+            }, cancel = { editing = false; suggestedHandle = null })
         } else if (profile == null) {
             if (loading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { GrooveLoading(Modifier.size(36.dp)) }
             else ChatErrorState(error ?: "Couldn’t load profile") {
@@ -376,11 +379,26 @@ private fun ChatInbox(onOpenConversation: (String) -> Unit) {
                             results == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 GrooveLoading(Modifier.size(32.dp))
                             }
-                            results.isEmpty() -> EmptyState(
-                                title = "No users found",
-                                subtitle = "Ask someone for their Groove @username and search it here.",
-                                icon = Icons.Rounded.Search,
-                            )
+                            results.isEmpty() -> {
+                                val handle = searchQuery.trim().trimStart('@').trim().lowercase()
+                                val own = handle == profile?.username
+                                LazyColumn(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    item {
+                                        EmptyState(
+                                            title = if (own) "That’s your username" else "No matching chat profile",
+                                            subtitle = if (own) "Search for someone else to start a chat."
+                                                else "Check the spelling or ask your friend to set a username in Groove Settings.",
+                                            icon = Icons.Rounded.Search,
+                                        )
+                                    }
+                                    if (!own && com.groove.music.data.chatHandleError(handle) == null) item {
+                                        TextButton(onClick = {
+                                            suggestedHandle = handle
+                                            editing = true
+                                        }) { Text("Check @$handle for my profile") }
+                                    }
+                                }
+                            }
                             else -> LazyColumn(
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                 modifier = Modifier.fillMaxSize(),

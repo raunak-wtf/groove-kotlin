@@ -27,12 +27,12 @@ import com.groove.music.ui.components.GrooveArtwork
 import kotlinx.coroutines.*
 
 @Composable
-internal fun ChatProfileEditor(profile: ChatProfile?, user: User, onSaved: (ChatProfile?) -> Unit, cancel: () -> Unit, settings: Boolean = false) {
+internal fun ChatProfileEditor(profile: ChatProfile?, user: User, onSaved: (ChatProfile?) -> Unit, cancel: () -> Unit, settings: Boolean = false, suggestedHandle: String? = null) {
     val api = LocalGrooveContainer.current.api
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var name by rememberSaveable(user.id) { mutableStateOf(user.name.take(80)) }
-    var handle by rememberSaveable(user.id) { mutableStateOf(profile?.username.orEmpty()) }
+    var handle by rememberSaveable(user.id, suggestedHandle) { mutableStateOf(suggestedHandle ?: profile?.username.orEmpty()) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var photo by remember { mutableStateOf<Uri?>(null) }
