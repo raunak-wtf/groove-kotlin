@@ -13,7 +13,17 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    private companion object {
+        val slot = kotlinx.coroutines.sync.Semaphore(1)
+    }
+
+    override suspend fun doWork(): Result {
+        slot.acquire()
+        return try { download() } finally { slot.release() }
+    }
+
+    private suspend fun download(): Result = withContext(Dispatchers.IO) {
+        kotlinx.coroutines.withTimeoutOrNull(8000L) { while (PlaybackPriority.buffering) kotlinx.coroutines.delay(250) }
         val app = applicationContext as GrooveApp
         if (app.container.connectivity.offline) return@withContext Result.retry()
         val store = app.container.downloads
@@ -36,7 +46,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         ensureActive()
                         if (isStopped || !store.active(song.id, id)) throw CancellationException()
                         if (store !== app.container.downloads || app.container.connectivity.offline) throw IOException("Offline")
-                        val count = input.read(buffer)
+                        // Pace large transfers while music is active, with extra headroom on rebuffer.
+                        val count = input.read(buffer, 0, if (PlaybackPriority.active) 8192 else buffer.size)
+                        if (count > 0 && PlaybackPriority.active) {
+                            val rate = if (PlaybackPriority.buffering) 32 else 256
+                            kotlinx.coroutines.delay((count.toLong() * 1000 / (rate * 1024)).coerceAtLeast(1))
+                        }
                         if (count < 0) break
                         output.write(buffer, 0, count)
                         written += count

@@ -29,6 +29,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.groove.music.GrooveApp
+import com.groove.music.data.PlaybackPriority
 import com.groove.music.MainActivity
 import com.groove.music.R
 import com.groove.music.data.YouTubeUnavailable
@@ -92,9 +93,10 @@ class PlaybackService : MediaSessionService() {
         val constrained = manager.isLowRamDevice || memory.totalMem in 1L..(3L shl 30)
         val exo = ExoPlayer.Builder(this)
             .apply {
-                if (constrained) setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(12000, 25000, 1500, 3000)
-                    .setTargetBufferBytes(2 * 1024 * 1024)
+                setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(20000, if (constrained) 40000 else 60000, 900, 2500)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .setTargetBufferBytes((if (constrained) 3 else 5) * 1024 * 1024)
                     .build())
             }
             .setMediaSourceFactory(DefaultMediaSourceFactory(sources, extractors)
@@ -144,6 +146,9 @@ class PlaybackService : MediaSessionService() {
         // The app controller can publish its optimistic queue before ExoPlayer receives it.
         exo.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
+                val buffering = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
+                PlaybackPriority.active = buffering || player.isPlaying
+                PlaybackPriority.buffering = buffering
                 if (events.containsAny(
                         Player.EVENT_PLAY_WHEN_READY_CHANGED,
                         Player.EVENT_MEDIA_ITEM_TRANSITION,
@@ -189,7 +194,11 @@ class PlaybackService : MediaSessionService() {
         val released = player
         mediaSession = null
         player = null
-        if (activePlayer === released) activePlayer = null
+        if (activePlayer === released) {
+            activePlayer = null
+            PlaybackPriority.active = false
+            PlaybackPriority.buffering = false
+        }
         super.onDestroy()
     }
 

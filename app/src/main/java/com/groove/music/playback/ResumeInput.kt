@@ -17,6 +17,7 @@ internal class ResumeInput(
     private var remaining = requested
     private var response: Response? = null
     private var retries = 0
+    private var lastFailureAt = start
     private var closed = false
     val length: Long get() = remaining
 
@@ -81,6 +82,9 @@ internal class ResumeInput(
             } catch (e: IOException) {
                 response?.close()
                 response = null
+                // Recover again after sustained progress, but bound consecutive stalls.
+                if (position - lastFailureAt >= 256 * 1024L) retries = 0
+                lastFailureAt = position
                 if (closed || Thread.currentThread().isInterrupted || retries++ >= 2) throw e
             }
         }

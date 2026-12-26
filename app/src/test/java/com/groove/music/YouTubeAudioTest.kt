@@ -173,4 +173,13 @@ class YouTubeAudioTest {
         }
         assertEquals(1, attempts)
     }
+
+    @Test fun recoversAcrossFourSeparatedTruncations() {
+        val bytes = ByteArray(1048587) { (it % 241).toByte() }
+        val format = YouTubeAudio.parse(id, response(bytes.size)).copy(chunkBytes = 524288)
+        AudioInput(format, 0, format.bytes) { first, last, _ ->
+            val end = minOf(first.toInt() + 262144, last.toInt() + 1)
+            part(bytes.copyOfRange(first.toInt(), end), "bytes $first-$last/${bytes.size}")
+        }.use { assertArrayEquals(bytes, it.readBytes()) }
+    }
 }

@@ -57,7 +57,7 @@ internal class OfflineDataSource(
             val source = ResumeInput(dataSpec.position, dataSpec.length) { offset ->
                 val target = url.newBuilder().addQueryParameter("grooveOffset", offset.toString()).build()
                 val request = Request.Builder().url(target).header("Accept-Encoding", "identity").build()
-                api.client.newCall(request).execute()
+                api.audioClient.newCall(request).execute()
             }
             remote = source
             uri = dataSpec.uri

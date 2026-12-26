@@ -74,6 +74,15 @@ class ChatMessagingService : FirebaseMessagingService() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("chat", "Chat messages", NotificationManager.IMPORTANCE_DEFAULT))
+        val quiet = PlaybackPriority.active
+        val channel = if (quiet) "chat_during_playback" else "chat"
+        if (quiet) {
+            if (manager.getNotificationChannel("chat")?.importance == NotificationManager.IMPORTANCE_NONE) return
+            manager.createNotificationChannel(NotificationChannel(channel, "Chat during music", NotificationManager.IMPORTANCE_LOW).apply {
+                setSound(null, null)
+                enableVibration(false)
+            })
+        }
         val tag = "chat/$thread"
         val active = manager.activeNotifications.firstOrNull { it.tag == tag }
         if ((active?.notification?.extras?.getLong("stamp") ?: 0L) >= alert.stamp) return
@@ -84,13 +93,14 @@ class ChatMessagingService : FirebaseMessagingService() {
         val tap = PendingIntent.getActivity(this, 320,
             Intent(this, MainActivity::class.java).setAction(ChatPush.OPEN).identify(), flags)
         val read = PendingIntent.getBroadcast(this, 320, Intent(this, ChatReadReceiver::class.java).identify(), flags)
-        val hidden = Notification.Builder(this, "chat").setSmallIcon(android.R.drawable.sym_action_chat)
+        val hidden = Notification.Builder(this, channel).setSmallIcon(android.R.drawable.sym_action_chat)
             .setContentTitle("Groove Chat").setContentText("New messages").build()
         val extras = android.os.Bundle().apply {
             putLong("stamp", alert.stamp)
             putString("latest", alert.message)
         }
-        manager.notify(tag, 320, Notification.Builder(this, "chat")
+        manager.notify(tag, 320, Notification.Builder(this, channel)
+            .setOnlyAlertOnce(quiet)
             .setSmallIcon(android.R.drawable.sym_action_chat)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setContentTitle("Groove Chat").setContentText(alert.title)

@@ -79,6 +79,7 @@ class GrooveApi(
     val offline: () -> Boolean,
 ) {
     private val baseUrl: String get() = settings.baseUrl.value.trimEnd('/')
+    internal val audioClient by lazy { audioTransport(client) }
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
     fun audioUrl(audioFileId: String): String = "$baseUrl/api/cdn/files/$audioFileId"
@@ -518,7 +519,22 @@ class GrooveApi(
         execute(request("/api/chat/messages/$messageId").delete().build())
     }
 
+    private val attachmentSlot = kotlinx.coroutines.sync.Semaphore(1)
+
     suspend fun uploadChatAttachment(file: File, mime: String): ChatAttachment {
+        attachmentSlot.acquire()
+        try {
+            // Let the first audio buffer fill before starting a large multipart upload.
+            kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                while (PlaybackPriority.buffering) kotlinx.coroutines.delay(200)
+            }
+            return sendAttachment(file, mime)
+        } finally {
+            attachmentSlot.release()
+        }
+    }
+
+    private suspend fun sendAttachment(file: File, mime: String): ChatAttachment {
         val body = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart("file", file.name, file.asRequestBody(mime.toMediaType()))

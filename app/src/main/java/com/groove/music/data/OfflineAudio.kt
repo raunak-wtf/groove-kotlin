@@ -31,7 +31,7 @@ internal class OfflineAudio(private val keyFile: File, private val master: () ->
         keys.getPrimitive(RegistryConfiguration.get(), StreamingAead::class.java)
     }
 
-    fun write(file: File, id: String, copy: (java.io.OutputStream) -> Unit) {
+    inline fun write(file: File, id: String, copy: (java.io.OutputStream) -> Unit) {
         file.outputStream().buffered(65536).use { out ->
             cipher.newEncryptingStream(out, id.toByteArray()).use(copy)
         }

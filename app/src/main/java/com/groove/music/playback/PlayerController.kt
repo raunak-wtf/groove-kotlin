@@ -657,6 +657,7 @@ class PlayerController(
         syncJob?.cancel()
         uploadedQueue = null
         uploadedId = null
+        saveJob?.cancel()
         settings.clearPlayerState()
         _state.value = PlayerUiState(speed = settings.playbackSpeed.value, connected = c != null)
     }
@@ -783,6 +784,7 @@ class PlayerController(
         scope.launch { runCatching { api.jamControl(session.id, songId, isPlaying, positionSec) } }
     }
 
+    private var saveJob: kotlinx.coroutines.Job? = null
     private var syncJob: kotlinx.coroutines.Job? = null
     private var lastUpload = 0L
     private var uploadedQueue: List<Song>? = null
@@ -801,7 +803,13 @@ class PlayerController(
             currentId = state.current?.id,
             positionMs = c?.currentPosition?.coerceAtLeast(0L) ?: state.positionMs,
         )
-        runCatching { settings.savePlayerState(json.encodeToString(SavedPlayerState.serializer(), saved)) }
+        saveJob?.cancel()
+        saveJob = scope.launch {
+            val encoded = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                runCatching { json.encodeToString(SavedPlayerState.serializer(), saved) }.getOrNull()
+            }
+            if (encoded != null) settings.savePlayerState(encoded)
+        }
         if (offline) return
         val token = container.session.token() ?: return
         val active = c?.isPlaying == true
@@ -813,7 +821,7 @@ class PlayerController(
         uploadedQueue = songs
         lastUpload = now
         syncJob?.cancel()
-        syncJob = scope.launch {
+        syncJob = scope.launch(Dispatchers.IO) {
             kotlinx.coroutines.delay(400)
             runCatching { api.saveQueue(saved.queue, state.currentIndex, saved.positionMs, active, token) }
         }

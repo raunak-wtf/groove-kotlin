@@ -46,4 +46,14 @@ class ResumeInputTest {
             ResumeInput(2000, -1) { response(ByteArray(4000), "bytes 0-3999/4000") }
         }
     }
+
+    @Test fun recoversAcrossFourSeparatedTruncations() {
+        val bytes = ByteArray(1048587) { (it % 241).toByte() }
+        ResumeInput(0, -1) { offset ->
+            val from = offset.toInt()
+            val end = minOf(from + 262144, bytes.size)
+            response(bytes.copyOfRange(from, end), "bytes $from-${bytes.lastIndex}/${bytes.size}",
+                (bytes.size - from).toLong())
+        }.use { assertArrayEquals(bytes, it.readBytes()) }
+    }
 }

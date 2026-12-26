@@ -71,7 +71,15 @@ internal suspend fun GrooveApi.watchChat(
     }
     var failures = 0
     var ticks = 0
+    var lastStart = 0L
     while (isActive) {
+        // One bounded refresh per burst. Preserve change/delete events during the wait.
+        if (lastStart != 0L) {
+            val elapsed = android.os.SystemClock.elapsedRealtime() - lastStart
+            delay((PlaybackPriority.chatGapMs() - elapsed).coerceAtLeast(0L))
+            wake.tryReceive()
+        }
+        lastStart = android.os.SystemClock.elapsedRealtime()
         val reconcile = full || (!live && ticks % 8 == 0)
         full = false
         if (refresh(reconcile)) {
@@ -82,6 +90,6 @@ internal suspend fun GrooveApi.watchChat(
             failures++
         }
         if (live && failures == 0) wake.receive()
-        else withTimeoutOrNull(pollDelay(failures)) { wake.receive() }
+        else withTimeoutOrNull(PlaybackPriority.pollMs(pollDelay(failures))) { wake.receive() }
     }
 }
