@@ -53,6 +53,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen() {
     val container = LocalGrooveContainer.current
@@ -78,6 +79,19 @@ fun SettingsScreen() {
     var serverUrl by remember(baseUrl) { mutableStateOf(baseUrl) }
     val toast = { message: String -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
 
+    var editing by remember(session?.user?.id, baseUrl, mode.offline) { mutableStateOf(false) }
+    var profile by remember(session?.user?.id, baseUrl) { mutableStateOf<com.groove.music.data.ChatProfile?>(null) }
+    var fetching by remember { mutableStateOf(false) }
+    if (editing) session?.user?.let { user ->
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { editing = false },
+            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            ChatProfileEditor(profile, user, settings = true, cancel = { editing = false }, onSaved = {
+                profile = it
+                editing = false
+                toast("Profile updated")
+            })
+        }
+    }
     val activity = LocalActivity.current
     var clientId by remember(baseUrl, session?.user?.id) { mutableStateOf<String?>(null) }
     var linked by remember(session?.user?.id) { mutableStateOf(false) }
@@ -134,6 +148,17 @@ fun SettingsScreen() {
                         )
                     }
                 }
+                TextButton(enabled = user != null && !fetching, onClick = {
+                    fetching = true
+                    scope.launch {
+                        try {
+                            profile = container.api.chatProfile()
+                            editing = true
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { toast(e.message ?: "Couldn’t load profile") }
+                        finally { fetching = false }
+                    }
+                }) { Text(if (fetching) "Loading…" else "Edit profile") }
                 val googleId = clientId
                 if (googleId != null && activity != null) {
                     if (linked) Text("Google connected", style = MaterialTheme.typography.labelLarge)

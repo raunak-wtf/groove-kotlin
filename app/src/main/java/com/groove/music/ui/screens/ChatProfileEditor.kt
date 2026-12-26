@@ -1,5 +1,13 @@
 package com.groove.music.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
+import okio.source
+import okio.buffer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -19,16 +27,22 @@ import com.groove.music.ui.components.GrooveArtwork
 import kotlinx.coroutines.*
 
 @Composable
-internal fun ChatProfileEditor(profile: ChatProfile?, user: User, onSaved: (ChatProfile) -> Unit, cancel: () -> Unit) {
+internal fun ChatProfileEditor(profile: ChatProfile?, user: User, onSaved: (ChatProfile?) -> Unit, cancel: () -> Unit, settings: Boolean = false) {
     val api = LocalGrooveContainer.current.api
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var name by rememberSaveable(user.id) { mutableStateOf(profile?.displayName ?: user.name.take(80)) }
+    var name by rememberSaveable(user.id) { mutableStateOf(user.name.take(80)) }
     var handle by rememberSaveable(user.id) { mutableStateOf(profile?.username.orEmpty()) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val validation = chatHandleError(handle)
-    val changed = handle != profile?.username
+    var photo by remember { mutableStateOf<Uri?>(null) }
+    var remove by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri?.scheme == "content") { photo = uri; remove = false; error = null }
+    }
+    val optional = settings && profile == null && handle.isBlank()
+    val validation = if (optional) null else chatHandleError(handle)
+    val changed = handle != profile?.username.orEmpty()
     var available by remember(handle) { mutableStateOf<Boolean?>(null) }
     var checking by remember(handle) { mutableStateOf(false) }
     LaunchedEffect(handle) {
@@ -43,12 +57,13 @@ internal fun ChatProfileEditor(profile: ChatProfile?, user: User, onSaved: (Chat
     }
     Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(if (profile == null) "Create your chat profile" else "Edit chat profile",
+        Text(if (settings || profile != null) "Edit Groove profile" else "Create your chat profile",
             style = MaterialTheme.typography.titleLarge)
         Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                val image = user.image
-                if (!image.isNullOrBlank()) GrooveArtwork(image, Modifier.size(52.dp), shape = CircleShape, contentDescription = null)
+                val image = user.image.takeUnless { remove }
+                if (photo != null) AsyncImage(photo, "New photo", Modifier.size(52.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                else if (!image.isNullOrBlank()) GrooveArtwork(image, Modifier.size(52.dp), shape = CircleShape, contentDescription = null)
                 else Surface(Modifier.size(52.dp), CircleShape, color = MaterialTheme.colorScheme.primary) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(name.trim().take(1).uppercase().ifBlank { "@" }, style = MaterialTheme.typography.titleLarge)
@@ -67,7 +82,12 @@ internal fun ChatProfileEditor(profile: ChatProfile?, user: User, onSaved: (Chat
                 }) { Icon(Icons.Rounded.Share, "Share username") }
             }
         }
-        Text("Anyone can find your chat profile by name or @username and send you a message.",
+        Row {
+            TextButton({ picker.launch("image/*") }, enabled = !saving) { Text("Choose photo") }
+            if (photo != null || remove) TextButton({ photo = null; remove = false }, enabled = !saving) { Text("Undo") }
+            else if (!user.image.isNullOrBlank()) TextButton({ remove = true }, enabled = !saving) { Text("Remove photo") }
+        }
+        Text("Your name and photo appear across Groove. Adding a username lets anyone find you and send a message.",
             style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(name, { name = it.take(80); error = null }, Modifier.fillMaxWidth(),
             enabled = !saving, singleLine = true, label = { Text("Display name") })
@@ -76,6 +96,7 @@ internal fun ChatProfileEditor(profile: ChatProfile?, user: User, onSaved: (Chat
             prefix = { Text("@") }, label = { Text("Username") },
             isError = (handle.isNotEmpty() && validation != null) || available == false,
             supportingText = { Text(when {
+                optional -> "Optional until you use chat"
                 validation != null -> validation
                 !changed -> "Your current username"
                 checking -> "Checking availability…"
@@ -87,16 +108,29 @@ internal fun ChatProfileEditor(profile: ChatProfile?, user: User, onSaved: (Chat
             style = MaterialTheme.typography.bodySmall)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(enabled = !saving && !checking && validation == null && available != false && name.isNotBlank() &&
-            (changed || name.trim() != profile?.displayName), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            (changed || remove || photo != null || name.trim() != user.name || (profile != null && name.trim() != profile.displayName)), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             onClick = {
                 saving = true
                 scope.launch {
-                    try { onSaved(api.createChatProfile(handle, name.trim())) }
+                    try {
+                        val bytes = photo?.let { uri ->
+                            withContext(Dispatchers.IO) {
+                                val input = context.contentResolver.openInputStream(uri) ?: error("Choose another photo")
+                                input.source().buffer().use {
+                                    require(!it.request(8L * 1024 * 1024 + 1)) { "Choose a photo under 8 MB" }
+                                    it.readByteArray()
+                                }
+                            }
+                        }
+                        val saved = api.saveProfile(handle, name.trim(), bytes, remove)
+                        if (!optional && saved == null) error("Couldn’t save username")
+                        onSaved(saved)
+                    }
                     catch (e: CancellationException) { throw e }
                     catch (e: Exception) { error = e.message ?: "Couldn’t save profile" }
                     finally { saving = false }
                 }
-            }) { Text(if (saving) "Saving…" else if (profile == null) "Create profile" else "Save changes") }
-        if (profile != null) TextButton(onClick = cancel, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+            }) { Text(if (saving) "Saving…" else if (!settings && profile == null) "Create profile" else "Save changes") }
+        if (settings || profile != null) TextButton(onClick = cancel, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
     }
 }

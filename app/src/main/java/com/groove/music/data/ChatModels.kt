@@ -86,6 +86,14 @@ data class ChatProfile(
 @Serializable
 data class ChatProfileResponse(
     val profile: ChatProfile? = null,
+    val user: ProfileIdentity? = null,
+)
+
+@Serializable
+data class ProfileIdentity(
+    val id: String,
+    val name: String,
+    val image: String? = null,
 )
 
 @Serializable

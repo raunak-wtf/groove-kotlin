@@ -370,17 +370,30 @@ class GrooveApi(
         execute(request("/api/mobile/recordings").post(json.encodeToString(ids.distinct().take(10)).toRequestBody(jsonMedia)).build())
     }
 
-    suspend fun chatProfile(): ChatProfile? =
-        decode<ChatProfileResponse>(execute(request("/api/chat/profile").build())).profile
+    private suspend fun profileRequest(request: Request): ChatProfile? {
+        val current = sessionStore.session.value ?: throw ApiException(401, "Sign in again")
+        val response = decode<ChatProfileResponse>(execute(request))
+        val identity = response.user
+        if (identity != null && identity.id == current.user.id && sessionStore.session.value == current) {
+            sessionStore.updateUser(current.user.copy(name = identity.name, image = identity.image))
+        }
+        return response.profile
+    }
+
+    suspend fun chatProfile(): ChatProfile? = profileRequest(request("/api/chat/profile").build())
 
     suspend fun chatAvailability(handle: String): Boolean? =
         decode<HandleAvailability>(execute(request("/api/chat/profile?check=${urlEncode(handle)}").build())).available
 
-    suspend fun createChatProfile(username: String, displayName: String): ChatProfile {
-        val body = json.encodeToString(CreateChatProfileRequest(username.trim(), displayName.trim()))
-        return decode<ChatProfileResponse>(
-            execute(request("/api/chat/profile").post(body.toRequestBody(jsonMedia)).build()),
-        ).profile ?: throw ApiException(0, "Chat profile wasn’t created")
+    suspend fun saveProfile(username: String, displayName: String, photo: ByteArray?, remove: Boolean): ChatProfile? {
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("username", username.trim())
+            .addFormDataPart("displayName", displayName.trim())
+            .apply {
+                if (photo != null) addFormDataPart("photo", "photo", photo.toRequestBody("application/octet-stream".toMediaType()))
+                else if (remove) addFormDataPart("removePhoto", "true")
+            }.build()
+        return profileRequest(request("/api/chat/profile").post(body).build())
     }
 
     suspend fun chatContacts(query: String = ""): List<ChatContact> =
@@ -641,12 +654,6 @@ class GrooveApi(
 
 @kotlinx.serialization.Serializable
 data class StartChatRequest(val user: String)
-
-@kotlinx.serialization.Serializable
-data class CreateChatProfileRequest(
-    val username: String,
-    val displayName: String,
-)
 
 @kotlinx.serialization.Serializable
 data class SendChatMessageRequest(
