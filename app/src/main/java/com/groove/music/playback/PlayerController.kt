@@ -53,6 +53,7 @@ class PlayerController(
     private val json = container.json
     private val settings = container.settings
     private val api = container.api
+    private val listening = container.listening
 
     private var controller: MediaController? = null
     private var connecting = false
@@ -147,6 +148,7 @@ class PlayerController(
             val picks = radioPicks(seed, songs, candidates, local)
             if (picks.isEmpty()) return 0
             val at = index + 1
+            listening.generated.addAll(picks.map { it.id })
             songs = songs.toMutableList().apply { addAll(at, picks) }
             c.addMediaItems(at, picks.map(::mediaItem))
             syncState()
@@ -166,6 +168,10 @@ class PlayerController(
 
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                listening.finish(false)
+                lastCountedId = null
+            } else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) listening.finish(true)
             autoAdvance = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
             val oldId = previousMediaId
             val newId = mediaItem?.mediaId
@@ -198,6 +204,7 @@ class PlayerController(
                     isPlaying = controller?.isPlaying == true,
                 )
             }
+            if (playbackState == Player.STATE_ENDED) listening.finish(false)
             if (playbackState == Player.STATE_ENDED && controller?.playWhenReady == true && settings.autoplay.value && !inJam && songs !== clearedQueue && timer.value != SleepTimer.TrackEnd) {
                 scope.launch { extendRadio(resume = true) }
             }
@@ -422,16 +429,19 @@ class PlayerController(
 
     fun play(songs: List<Song>, startIndex: Int = 0) {
         if (songs.isEmpty()) return
+        listening.choose(songs.getOrNull(startIndex)?.id)
         start(songs, startIndex)
     }
 
     fun playSong(song: Song, contextQueue: List<Song> = listOf(song)) {
         val list = if (contextQueue.any { it.id == song.id }) contextQueue else listOf(song)
         val index = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+        listening.choose(song.id)
         start(list, index)
     }
 
     fun playNext(song: Song) {
+        listening.generated.remove(song.id)
         val c = controller
         if (c == null || songs.isEmpty()) {
             playSong(song)
@@ -472,6 +482,7 @@ class PlayerController(
     }
 
     fun move(from: Int, to: Int) {
+        listening.generated.clear()
         val c = controller ?: return
         if (from !in songs.indices || to !in songs.indices || from == to) return
         c.moveMediaItem(from, to)
@@ -516,6 +527,18 @@ class PlayerController(
     fun next() {
         val c = controller ?: return
         val current = _state.value.current
+        if (c.hasNextMediaItem() || (settings.autoplay.value && !offline && current?.youtubeId == null)) {
+            listening.progress(c.currentPosition, c.duration)
+            listening.finish(true)
+            if (!inJam && !c.shuffleModeEnabled) {
+                val at = c.currentMediaItemIndex
+                com.groove.music.data.alternative(songs, at, listening.skipped, listening.generated)?.let { from ->
+                    c.moveMediaItem(from, at+1)
+                    songs = songs.toMutableList().apply { add(at+1, removeAt(from)) }
+                    syncState()
+                }
+            }
+        }
         if (current != null && current.youtubeId == null && c.currentPosition < 10_000) {
             if (!offline) scope.launch { api.signal(current.id, "skip") }
         }
@@ -616,6 +639,8 @@ class PlayerController(
     }
 
     fun clear() {
+        listening.finish(false)
+        listening.generated.clear()
         pending = null
         setSleepTimer(SleepTimer.Off)
         clearedQueue = null
@@ -637,11 +662,11 @@ class PlayerController(
     }
 
     private fun maybeCountPlay() {
-        if (offline) return
         val c = controller ?: return
         if (!c.isPlaying) return
         val song = _state.value.current ?: return
-        if (lastCountedId == song.id) return
+        if (!inJam) listening.start(song, c.currentPosition)
+        if (offline || lastCountedId == song.id) return
         lastCountedId = song.id
         scope.launch {
             if (song.youtubeId == null) api.recordPlay(song.id)
@@ -677,6 +702,7 @@ class PlayerController(
         }
         val duration = c.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: _state.value.current?.durationMs ?: 0L
         val position = c.currentPosition.coerceAtLeast(0L)
+        if (c.isPlaying && !inJam) listening.progress(position, duration)
         _state.update {
             it.copy(
                 isPlaying = c.isPlaying,
@@ -711,6 +737,8 @@ class PlayerController(
     /* ---- Jam ---- */
 
     fun enterJam(id: String, name: String, isHost: Boolean) {
+        listening.finish(false)
+        listening.generated.clear()
         setSleepTimer(SleepTimer.Off)
         jam.value = JamSession(id, name, isHost)
     }
@@ -809,6 +837,7 @@ class PlayerController(
             val fresh = picks.filter { it.id !in existing }
             if (fresh.isEmpty()) return
             val oldSize = songs.size
+            listening.generated.addAll(fresh.map { it.id })
             c.addMediaItems(fresh.map(::mediaItem))
             songs = songs + fresh
             _state.update { it.copy(queue = songs) }

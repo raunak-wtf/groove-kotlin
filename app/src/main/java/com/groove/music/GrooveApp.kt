@@ -30,6 +30,7 @@ class AppContainer(private val context: GrooveApp) {
     val session = SessionStore(context, json)
     val okHttpClient = GrooveApi.defaultClient(session) { connectivity.offline }
     val api = GrooveApi(settings, session, okHttpClient, json) { connectivity.offline }
+    internal val listening = com.groove.music.data.TasteSession(api, session)
     val home = HomeRepository(api, session, json)
     private var searches: Pair<String, RecentSearchStore>? = null
     val recent: RecentSearchStore

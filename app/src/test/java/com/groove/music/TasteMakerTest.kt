@@ -15,6 +15,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TasteMakerTest {
+    @Test fun twoSkipsAdjustOnlyGeneratedRuns() {
+        val queue = listOf(song("1","One","A","Rap"),song("2","Two","A","Rap"),
+            song("3","Three","B","Rap"),song("4","Four","C","Soul"))
+        val skipped = queue.take(2)
+        val generated = setOf("3","4")
+        assertEquals(3, com.groove.music.data.alternative(queue,1,skipped,generated))
+        assertNull(com.groove.music.data.alternative(queue,1,skipped.take(1),generated))
+        assertNull(com.groove.music.data.alternative(queue,1,skipped,setOf("4")))
+        assertNull(com.groove.music.data.alternative(queue,1,skipped,setOf("3")))
+        assertNull(com.groove.music.data.alternative(queue,3,skipped,generated))
+    }
+
     private fun song(
         id: String,
         title: String,

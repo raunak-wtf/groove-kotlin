@@ -121,6 +121,29 @@ fun SettingsScreen() {
             )
         }
         item { LegalLinks() }
+        if (!mode.offline) item {
+            SettingsCard(title = "Music taste") {
+                var genres by remember(session?.user?.id) { mutableStateOf<String?>(null) }
+                var busy by remember { mutableStateOf(false) }
+                Text("Choose up to five favourite genres to guide discovery, especially during your first five plays.")
+                if (genres != null) OutlinedTextField(genres.orEmpty(), { genres = it.take(220) },
+                    label = { Text("Genres, separated by commas") }, placeholder = { Text("Pop, Indie, Hip Hop") },
+                    modifier = Modifier.fillMaxWidth(), enabled = !busy)
+                TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            val input = genres?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }
+                            val saved = container.api.preferredGenres(input)
+                            genres = if (input == null) saved.joinToString(", ") else null
+                            if (input != null) toast("Music taste saved")
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { toast(e.message ?: "Couldn’t load music taste") }
+                        finally { busy = false }
+                    }
+                }) { Text(if (busy) "Please wait…" else if (genres == null) "Choose genres" else "Save genres") }
+            }
+        }
         item {
             SettingsCard(title = "Connection") {
                 SwitchRow("Offline only", if (mode.manual) "Only play downloaded music" else

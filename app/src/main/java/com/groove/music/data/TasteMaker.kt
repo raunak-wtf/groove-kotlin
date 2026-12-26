@@ -23,8 +23,9 @@ private fun key(song: Song) = song.title.trim().lowercase() to song.primaryArtis
 internal fun tasteAffinity(songs: List<RecentSong>): Pair<Map<String, Double>, Map<String, Double>> {
     val artists = HashMap<String, Double>()
     val genres = HashMap<String, Double>()
+    val newest = songs.maxOfOrNull { it.at } ?: 0L
     songs.sortedByDescending { it.at }.forEachIndexed { index, recent ->
-        val weight = 0.8.pow(index)
+        val weight = 0.8.pow(index) * 0.5.pow(((newest - recent.at) / 60000L) / 5760.0)
         val song = recent.song
         artists.merge(song.primaryArtist.name.trim().lowercase(), weight, Double::plus)
         for (featured in song.artists) {
@@ -131,8 +132,9 @@ class TasteMaker(
     private var cachedAt = 0L
 
     suspend fun picks(force: Boolean = false, limit: Int = 12): List<Song> = mutex.withLock {
-        val queries = store.queries.value
-        val songs = store.songs.value
+        val cutoff = System.currentTimeMillis() - 30L * 86400000
+        val queries = store.queries.value.filter { it.at >= cutoff }
+        val songs = store.songs.value.filter { it.at >= cutoff }
         if (queries.isEmpty() && songs.isEmpty()) return emptyList()
         if (offline()) return localPicks(songs, limit)
         if (!force && cache.isNotEmpty() && System.currentTimeMillis() - cachedAt < TTL_MS) return cache

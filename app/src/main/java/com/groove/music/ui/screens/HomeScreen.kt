@@ -197,7 +197,7 @@ fun HomeScreen() {
                 val yt = data.youtube
                 val groove = data.groove
                 val forYouPicks = remember(groove, yt.quickPicks, ui.quickPicks) { interleave(
-                    (groove.recentPlays + groove.forYou + groove.trending).distinctBy { it.id },
+                    (groove.forYou + groove.trending + groove.recentPlays).distinctBy { it.id },
                     yt.quickPicks,
                 ).take(ui.quickPicks) }
                 LazyColumn(

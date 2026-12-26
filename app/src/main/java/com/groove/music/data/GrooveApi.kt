@@ -240,10 +240,23 @@ class GrooveApi(
         decode<T>(body)
     }
 
-    suspend fun home(hour: Int): HomeFeed = catalog("/api/home?hour=$hour")
+    suspend fun preferredGenres(genres: List<String>? = null): List<String> {
+        val req = request("/api/taste/preferences")
+        if (genres != null) req.post(json.encodeToString(mapOf("genres" to genres)).toRequestBody(jsonMedia))
+        return decode<Map<String,List<String>>>(execute(req.build()))["genres"].orEmpty()
+    }
+
+    internal val tasteId = java.util.UUID.randomUUID().toString()
+    private fun tasteParams() = "&session=$tasteId&hour=" + java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    internal suspend fun sendTaste(events: List<TasteEvent>, token: String) {
+        val body = json.encodeToString(mapOf("events" to events))
+        execute(request("/api/taste/events").header("Authorization", "Bearer $token").post(body.toRequestBody(jsonMedia)).build())
+    }
+
+    suspend fun home(hour: Int): HomeFeed = catalog("/api/home?hour=$hour&session=$tasteId")
 
     suspend fun search(query: String): SearchResponse =
-        catalog("/api/search?q=${urlEncode(query.trim().take(160))}")
+        catalog("/api/search?q=${urlEncode(query.trim().take(160))}${tasteParams()}")
 
     suspend fun releases(): List<Release> =
         decode<ReleaseList>(execute(request("/api/releases").build())).releases
@@ -333,7 +346,7 @@ class GrooveApi(
 
     suspend fun recommendations(limit: Int = 10, exclude: List<String> = emptyList(), seed: String? = null): List<Song> {
         val params = buildString {
-            append("/api/recommendations?limit=$limit")
+            append("/api/recommendations?limit=$limit").append(tasteParams())
             if (exclude.isNotEmpty()) append("&exclude=${urlEncode(exclude.joinToString(","))}")
             if (!seed.isNullOrBlank()) append("&seed=${urlEncode(seed)}")
         }

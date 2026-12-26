@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 @Composable
 internal fun SearchResults(query: String) {
     val ui = com.groove.music.ui.LocalUiOptions.current
+    val listening = LocalGrooveContainer.current.listening
     val api = LocalGrooveContainer.current.api
     val player = LocalGrooveContainer.current.player
     val store = LocalGrooveContainer.current.downloads
@@ -61,6 +62,7 @@ internal fun SearchResults(query: String) {
         if (isUrl) return@LaunchedEffect
         delay(ui.searchDelayMs.toLong())
         try {
+            if (attempt == 0) listening.search(query)
             catalog = api.search(query)
         } catch (e: CancellationException) {
             throw e
@@ -95,6 +97,7 @@ internal fun SearchResults(query: String) {
     // Every engagement feeds the recent-search history the TasteMaker learns from.
     val recent = LocalGrooveContainer.current.recent
     fun engage(song: Song) {
+        listening.search(query, song)
         recent.recordSong(song)
         recent.recordQuery(query)
     }
@@ -112,7 +115,14 @@ internal fun SearchResults(query: String) {
         if (catalog.artists.isNotEmpty()) {
             item(key = "artists") {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    items(catalog.artists, key = { it.id }) { ArtistResult(it) }
+                    items(catalog.artists, key = { it.id }) { artist ->
+                        Box(Modifier.clickable {
+                            listening.search(query, artist = artist.id)
+                            recent.recordQuery(query)
+                            val matches = catalog.songs.filter { it.primaryArtist.id == artist.id }
+                            if (matches.isNotEmpty()) player.play(matches)
+                            else Toast.makeText(context, "No tracks found", Toast.LENGTH_SHORT).show()
+                        }) { ArtistResult(artist) } }
                 }
             }
         }
