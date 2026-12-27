@@ -394,6 +394,16 @@ fun SettingsScreen() {
                         finally { checking = false }
                     }
                 }) { Text(if (checking) "Checking…" else "Check for updates") }
+                var playbackReport by remember { mutableStateOf<String?>(null) }
+                TextButton(onClick = {
+                    playbackReport = playbackSnapshot(container)
+                }) { Text("Playback report") }
+                playbackReport?.let { details ->
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text("Groove ${BuildConfig.VERSION_NAME} · Current track\n$details",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 var report by remember { mutableStateOf<String?>(null) }
                 TextButton(onClick = {
                     report = "Checking…"
@@ -479,3 +489,7 @@ internal fun LegalLinks() {
         }
     }
 }
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun playbackSnapshot(container: com.groove.music.AppContainer) =
+    com.groove.music.playback.PlaybackService.report(container.downloads)

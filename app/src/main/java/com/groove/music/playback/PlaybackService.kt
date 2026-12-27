@@ -21,6 +21,13 @@ import kotlinx.coroutines.launch
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -39,6 +46,7 @@ class PlaybackService : MediaSessionService() {
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
 
+    private var health = PlaybackHealth()
     private var recovery: Job? = null
     private val foreground = object : DefaultLifecycleObserver {
         override fun onResume(owner: LifecycleOwner) = checkPlaybackNotification()
@@ -91,16 +99,21 @@ class PlaybackService : MediaSessionService() {
         val manager = getSystemService(android.app.ActivityManager::class.java)
         val memory = android.app.ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
         val constrained = manager.isLowRamDevice || memory.totalMem in 1L..(3L shl 30)
-        val exo = ExoPlayer.Builder(this)
-            .apply {
-                setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                    // Refill before a slow origin or a stalled range can drain the reserve.
-                    .setBufferDurationsMs(if (constrained) 32_000 else 45_000,
-                        if (constrained) 55_000 else 75_000, 1_500, 5_000)
-                    .setPrioritizeTimeOverSizeThresholds(true)
-                    .setTargetBufferBytes((if (constrained) 3 else 5) * 1024 * 1024)
+        // A network buffer only holds encoded samples. Keep a little extra
+        // decoded PCM available for audio output during CPU scheduling gaps.
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean,
+                enableAudioOutputPlaybackParameters: Boolean) = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
+                .setAudioOutputProvider(AudioTrackAudioOutputProvider.Builder(context)
+                    .setAudioTrackBufferSizeProvider(DefaultAudioTrackBufferSizeProvider.Builder()
+                        .setTargetPcmBufferDurationUs(900_000).build())
                     .build())
-            }
+                .build()
+        }.setEnableDecoderFallback(true)
+        val exo = ExoPlayer.Builder(this, renderers)
+            .setLoadControl(MusicLoadControl(constrained))
             .setMediaSourceFactory(DefaultMediaSourceFactory(sources, extractors)
                 .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy() {
                     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
@@ -122,6 +135,18 @@ class PlaybackService : MediaSessionService() {
             .build()
         player = exo
         activePlayer = exo
+        activeHealth = health
+        exo.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int,
+                bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
+                health.underrun(eventTime.totalBufferedDurationMs)
+            }
+
+            override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo,
+                mediaLoadData: MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) {
+                if (eventTime.mediaPeriodId == eventTime.currentMediaPeriodId) health.loadError()
+            }
+        })
         exo.pauseAtEndOfMediaItems = app.container.activePlayer()?.timer?.value == SleepTimer.TrackEnd
         val launchIntent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
@@ -157,6 +182,8 @@ class PlaybackService : MediaSessionService() {
         exo.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 updateReserve()
+                health.buffering(PlaybackPriority.buffering, player.currentPosition)
+                if (player.isPlaying) health.playing()
                 if (player.isPlaying && reserveJob == null) {
                     reserveJob = lifecycleScope.launch {
                         while (activePlayer === exo && exo.isPlaying) {
@@ -176,11 +203,24 @@ class PlaybackService : MediaSessionService() {
                 ) checkPlaybackNotification()
             }
 
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) health.seek()
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                if (playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)
+                    health.focusLost()
+            }
+
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+                    health.focusLost()
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM)
                     app.container.activePlayer()?.endOfTrackPause()
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                health = PlaybackHealth()
+                activeHealth = health
                 refreshControls()
             }
         })
@@ -215,6 +255,7 @@ class PlaybackService : MediaSessionService() {
         player = null
         if (activePlayer === released) {
             activePlayer = null
+            activeHealth = null
             PlaybackPriority.observe(false, false, 0, 1f)
         }
         super.onDestroy()
@@ -223,6 +264,19 @@ class PlaybackService : MediaSessionService() {
     companion object {
         private const val PLAYBACK_CHANNEL = "groove_playback"
         private const val PLAYBACK_ID = 1001
+
+        private var activeHealth: PlaybackHealth? = null
+
+        internal fun report(store: com.groove.music.data.DownloadStore): String {
+            val exo = activePlayer
+            val id = exo?.currentMediaItem?.mediaId ?: return "Play a song to see its playback report."
+            val source = when {
+                store.isDownloaded(id) && !store.wasStreamed(id) -> "Downloaded"
+                id.startsWith("yt:") -> "YouTube"
+                else -> "Groove"
+            }
+            return activeHealth?.report(source, exo.totalBufferedDuration) ?: "Player inactive"
+        }
 
         @Volatile
         var activePlayer: ExoPlayer? = null

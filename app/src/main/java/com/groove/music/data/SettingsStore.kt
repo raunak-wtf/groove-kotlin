@@ -88,13 +88,30 @@ class SettingsStore(context: Context) {
         _stopMusicOnTaskClear.value = value
     }
 
+    // SharedPreferences rewrites the whole file on each change. Keep the
+    // five-second position checkpoint separate from the serialized queue.
+    private val checkpoint = context.getSharedPreferences("groove_position", Context.MODE_PRIVATE)
+
     fun savePlayerState(json: String) {
-        prefs.edit().putString("player_state", json).apply()
+        val revision = prefs.getLong("queue_revision", 0L) + 1
+        prefs.edit().putString("player_state", json).putLong("queue_revision", revision).apply()
+    }
+
+    internal fun savePosition(positionMs: Long) {
+        checkpoint.edit().putLong("revision", prefs.getLong("queue_revision", 0))
+            .putLong("position", positionMs).apply()
+    }
+
+    internal fun restoredPosition(fallback: Long): Long {
+        val revision = prefs.getLong("queue_revision", 0)
+        return if (revision != 0L && revision == checkpoint.getLong("revision", -1))
+            checkpoint.getLong("position", fallback).coerceAtLeast(0L) else fallback
     }
 
     fun loadPlayerState(): String? = prefs.getString("player_state", null)
 
     fun clearPlayerState() {
+        checkpoint.edit().clear().apply()
         prefs.edit().remove("player_state").apply()
     }
 }

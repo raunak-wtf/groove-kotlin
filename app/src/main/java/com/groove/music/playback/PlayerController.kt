@@ -262,6 +262,8 @@ class PlayerController(
         try {
             if (local == null) {
                 val saved = SavedPlayerState(songs, current.id, position)
+                saveJob?.cancel()
+                savedSnapshot = null
                 settings.savePlayerState(json.encodeToString(SavedPlayerState.serializer(), saved))
                 c.pause()
                 c.clearMediaItems()
@@ -349,7 +351,8 @@ class PlayerController(
         songs = local?.songs ?: saved.queue
         val index = local?.index ?: original
         val items = songs.map(::mediaItem)
-        c.setMediaItems(items, index, saved.positionMs.coerceAtLeast(0))
+        val restored = settings.restoredPosition(saved.positionMs).coerceAtLeast(0L)
+        c.setMediaItems(items, index, restored)
         // Restore a paused queue without opening a network stream during startup.
         if (local != null || songs[index].youtubeId == null || container.downloads.isDownloaded(songs[index].id)) c.prepare()
         previousMediaId = songs.getOrNull(index)?.id
@@ -358,7 +361,7 @@ class PlayerController(
                 current = songs.getOrNull(index),
                 queue = songs,
                 currentIndex = index,
-                positionMs = saved.positionMs,
+                positionMs = restored,
                 durationMs = songs.getOrNull(index)?.durationMs ?: 0L,
                 isPlaying = false,
                 isBuffering = false,
@@ -658,6 +661,7 @@ class PlayerController(
         uploadedQueue = null
         uploadedId = null
         saveJob?.cancel()
+        savedSnapshot = null
         settings.clearPlayerState()
         _state.value = PlayerUiState(speed = settings.playbackSpeed.value, connected = c != null)
     }
@@ -785,6 +789,7 @@ class PlayerController(
     }
 
     private var saveJob: kotlinx.coroutines.Job? = null
+    private var savedSnapshot: SavedPlayerState? = null
     private var syncJob: kotlinx.coroutines.Job? = null
     private var lastUpload = 0L
     private var uploadedQueue: List<Song>? = null
@@ -804,11 +809,18 @@ class PlayerController(
             positionMs = c?.currentPosition?.coerceAtLeast(0L) ?: state.positionMs,
         )
         saveJob?.cancel()
-        saveJob = scope.launch {
-            val encoded = kotlinx.coroutines.withContext(Dispatchers.Default) {
-                runCatching { json.encodeToString(SavedPlayerState.serializer(), saved) }.getOrNull()
+        if (savedSnapshot?.queue === saved.queue && savedSnapshot?.currentId == saved.currentId) {
+            settings.savePosition(saved.positionMs)
+        } else {
+            saveJob = scope.launch {
+                val encoded = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                    runCatching { json.encodeToString(SavedPlayerState.serializer(), saved) }.getOrNull()
+                }
+                if (encoded != null) {
+                    settings.savePlayerState(encoded)
+                    savedSnapshot = saved
+                }
             }
-            if (encoded != null) settings.savePlayerState(encoded)
         }
         if (offline) return
         val token = container.session.token() ?: return

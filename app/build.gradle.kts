@@ -24,8 +24,8 @@ android {
         applicationId = "com.groove.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 64
-        versionName = "0.42.5"
+        versionCode = 65
+        versionName = "0.42.6"
         buildConfigField("String", "GROOVE_BASE_URL", "\"https://groove.raunak.wtf\"")
     }
 
