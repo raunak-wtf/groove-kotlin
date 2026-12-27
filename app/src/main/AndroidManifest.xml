@@ -35,6 +35,11 @@
             android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
 
+        <receiver android:name=".data.UpdateInstalledReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".data.ChatReadReceiver" android:exported="false" />
         <service android:name=".data.ChatMessagingService" android:exported="false">
             <intent-filter>

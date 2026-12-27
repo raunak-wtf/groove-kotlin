@@ -10,7 +10,6 @@ import com.groove.music.BuildConfig
 import com.groove.music.GrooveApp
 import java.io.File
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,6 +55,10 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
     internal val ui = UiUpdates(context.getSharedPreferences("ui_updates", Context.MODE_PRIVATE))
     private val prefs = context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val files = UpdateFiles(context.filesDir)
+    internal val cleanup = scope.launch {
+        runCatching { files.clean(BuildConfig.VERSION_CODE) }
+    }
     private val client = OkHttpClient()
     private val _states = MutableStateFlow<UpdateState>(restore())
     val states = _states.asStateFlow()
@@ -116,13 +119,22 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
     }
 
     fun download(info: ReleaseInfo) {
-        if (_states.value is UpdateState.Downloading) return
+        val current = _states.value
+        if (current is UpdateState.Downloading || current is UpdateState.Ready ||
+            !isNewerRelease(info.versionCode, BuildConfig.VERSION_CODE)) return
+        if (!_states.compareAndSet(current, UpdateState.Downloading(0, info.sizeBytes))) return
         scope.launch {
-            val dir = File(context.filesDir, "updates").apply { mkdirs() }
-            val target = File(dir, "Groove-${info.versionCode}.apk")
-            val temp = File(dir, "Groove-${info.versionCode}.part")
+            val target = files.apk(info.versionCode)
+            val temp = files.partial(info.versionCode)
             try {
-                _states.value = UpdateState.Downloading(0, info.sizeBytes)
+                cleanup.join()
+                files.prepare()
+                if (target.matchesRelease(info)) {
+                    _states.value = UpdateState.Ready(info, target)
+                    install(target)
+                    return@launch
+                }
+                if (target.exists() && !target.delete()) throw IOException("Cannot replace update")
                 val request = Request.Builder().url("$base${info.apk}").build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
@@ -142,29 +154,15 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
                         }
                     }
                     if (read != info.sizeBytes) throw IOException("Incomplete download")
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    temp.inputStream().use { input ->
-                        val buffer = ByteArray(65536)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            digest.update(buffer, 0, count)
-                        }
-                    }
-                    if (!digest.digest().joinToString("") { "%02x".format(it) }
-                            .equals(info.sha256, ignoreCase = true))
-                        throw IOException("Update failed verification")
-                    target.delete()
-                    if (!temp.renameTo(target)) {
-                        temp.copyTo(target, overwrite = true)
-                        temp.delete()
-                    }
+                    if (!temp.matchesRelease(info)) throw IOException("Update failed verification")
+                    if (!temp.renameTo(target)) throw IOException("Cannot save update")
+                    runCatching { files.clean(BuildConfig.VERSION_CODE, target) }
                     _states.value = UpdateState.Ready(info, target)
                     install(target)
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                temp.delete()
+                runCatching { temp.delete() }
                 _states.value = UpdateState.Failed(info, e.message ?: "Download failed")
             }
         }
@@ -193,6 +191,16 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
         prefs.edit().putInt("dismissed", info.versionCode).apply()
         if (_states.value.let { it !is UpdateState.Ready && it !is UpdateState.Downloading })
             _states.value = UpdateState.Hidden
+    }
+}
+
+/** Keep the process alive until the single startup cleanup finishes after an upgrade. */
+class UpdateInstalledReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val cleanup = (context.applicationContext as GrooveApp).updater.cleanup
+        val pending = goAsync()
+        cleanup.invokeOnCompletion { pending.finish() }
     }
 }
 
