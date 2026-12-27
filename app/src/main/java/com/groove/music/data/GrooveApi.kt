@@ -673,6 +673,16 @@ class GrooveApi(
                     chain.proceed(chain.request())
                 }
                 .addInterceptor(GrooveInterceptor(sessionStore))
+                .followSslRedirects(false)
+                .addNetworkInterceptor { chain ->
+                    val request = chain.request()
+                    if (request.url.host != "groove.raunak.wtf" || request.url.port != 443 || !request.url.isHttps) {
+                        if (request.method !in setOf("GET", "HEAD")) throw IOException("Untrusted API destination")
+                        return@addNetworkInterceptor chain.proceed(request.newBuilder()
+                            .removeHeader("Authorization").removeHeader("X-Groove-OTP").build())
+                    }
+                    chain.proceed(request)
+                }
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(45, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)

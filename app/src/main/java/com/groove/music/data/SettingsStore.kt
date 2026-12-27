@@ -8,8 +8,8 @@ import kotlinx.coroutines.flow.StateFlow
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("groove_settings", Context.MODE_PRIVATE)
 
-    private val _baseUrl = MutableStateFlow(normalizeUrl(prefs.getString("base_url", null) ?: BuildConfig.GROOVE_BASE_URL))
-    val baseUrl: StateFlow<String> = _baseUrl
+    // Ignore legacy endpoint preferences, including any restored from older builds.
+    val baseUrl: StateFlow<String> = MutableStateFlow(BuildConfig.GROOVE_BASE_URL)
 
     private val _theme = MutableStateFlow(prefs.getString("theme", "dark") ?: "dark")
     val theme: StateFlow<String> = _theme
@@ -41,12 +41,6 @@ class SettingsStore(context: Context) {
 
     private val _stopMusicOnTaskClear = MutableStateFlow(prefs.getBoolean("stop_music_on_task_clear", false))
     val stopMusicOnTaskClear: StateFlow<Boolean> = _stopMusicOnTaskClear
-
-    fun setBaseUrl(value: String) {
-        val normalized = normalizeUrl(value)
-        prefs.edit().putString("base_url", normalized).apply()
-        _baseUrl.value = normalized
-    }
 
     fun setTheme(value: String) {
         prefs.edit().putString("theme", value).apply()
@@ -102,14 +96,5 @@ class SettingsStore(context: Context) {
 
     fun clearPlayerState() {
         prefs.edit().remove("player_state").apply()
-    }
-
-    companion object {
-        fun normalizeUrl(raw: String): String {
-            val trimmed = raw.trim().trimEnd('/')
-            if (trimmed.isEmpty()) return BuildConfig.GROOVE_BASE_URL
-            return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) trimmed
-            else "https://$trimmed"
-        }
     }
 }

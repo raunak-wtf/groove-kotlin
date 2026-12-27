@@ -25,3 +25,8 @@ captures/
 /recovery/
 /plan.md
 *.idsig
+
+# Release credentials and signing lineage
+*.pfx
+*.pass
+rotation.bin

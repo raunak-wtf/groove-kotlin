@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Public ECDSA key for verifying update metadata"
+condition = "AND"
+paths = ['^app/src/main/java/com/groove/music/data/ReleaseTrust\.kt$']
+regexTarget = "secret"
+regexes = ['^MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIv5x/N4/kEmQvcjyePFa84FUsdhlHsNNoF6WCTPTQYTph5mjrMn9/ADUG7jBLVW2Z/3e70LIVjKUlMcEprj66g==$']

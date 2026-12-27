@@ -1,7 +1,6 @@
 package com.groove.music
 
 import com.groove.music.data.LyricsParser
-import com.groove.music.data.SettingsStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,11 +31,5 @@ class LyricsParserTest {
         assertEquals(2, line.words.size)
         assertEquals(0.75, line.words[0].time, 0.0001)
         assertEquals(1.25, line.words[1].time, 0.0001)
-    }
-
-    @Test
-    fun normalizesServerUrls() {
-        assertEquals("https://groove.example", SettingsStore.normalizeUrl("groove.example/"))
-        assertEquals("http://10.0.2.2:3000", SettingsStore.normalizeUrl("http://10.0.2.2:3000/"))
     }
 }

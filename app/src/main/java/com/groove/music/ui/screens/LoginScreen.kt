@@ -27,10 +27,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.input.VisualTransformation
-import com.groove.music.data.SettingsStore
 import com.groove.music.data.SignInOptions
 import com.groove.music.data.chooseGoogleAccount
-import com.groove.music.BuildConfig
 import kotlinx.coroutines.CancellationException
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -76,8 +74,6 @@ fun LoginScreen() {
     var password by remember { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
     var signUp by rememberSaveable { mutableStateOf(false) }
-    var serverUrl by remember(baseUrl) { mutableStateOf(baseUrl) }
-    var showServer by rememberSaveable { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -100,12 +96,10 @@ fun LoginScreen() {
         notice = null
         scope.launch {
             try {
-                container.settings.setBaseUrl(serverUrl)
                 if (signUp) container.api.signUp(name, email, password, pin)
                 else container.api.signIn(email, password, pin, pendingGoogle)
             } catch (e: com.groove.music.data.EmailCodeRequired) {
                 challenge = true
-                showServer = false
                 code = ""
                 seconds = 60
             } catch (e: CancellationException) {
@@ -118,7 +112,6 @@ fun LoginScreen() {
         }
     }
     val activity = LocalActivity.current
-    val official = SettingsStore.normalizeUrl(serverUrl) == BuildConfig.GROOVE_BASE_URL.trimEnd('/')
     LaunchedEffect(baseUrl) {
         options = try { container.api.signInOptions() }
         catch (e: CancellationException) { throw e }
@@ -181,7 +174,7 @@ fun LoginScreen() {
                         }
                     } else {
                     val clientId = options.googleServerClientId
-                    if (official && baseUrl == SettingsStore.normalizeUrl(serverUrl) && activity != null && !clientId.isNullOrBlank()) {
+                    if (activity != null && !clientId.isNullOrBlank()) {
                         FilledTonalButton(
                             enabled = !loading,
                             modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -248,7 +241,7 @@ fun LoginScreen() {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (!signUp && options.email && baseUrl == SettingsStore.normalizeUrl(serverUrl)) {
+                    if (!signUp && options.email) {
                         TextButton(enabled = !loading, onClick = {
                             error = null
                             notice = null
@@ -325,38 +318,6 @@ fun LoginScreen() {
             Spacer(Modifier.height(16.dp))
             Text("By continuing you agree to Groove’s terms and, when using YouTube, YouTube’s terms.", style = MaterialTheme.typography.bodySmall)
             LegalLinks()
-            if (!challenge) TextButton(enabled = !loading, onClick = { pendingGoogle = null; showServer = !showServer }) {
-                Text(
-                    if (showServer) "Hide server settings" else "Server settings",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (showServer) {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = fieldColors,
-                            value = serverUrl,
-                            enabled = !loading,
-                            onValueChange = { serverUrl = it },
-                            label = { Text("Groove server URL") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text(
-                            "Use the HTTPS address of your Groove server. Saved when you sign in.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
         }
     }
 }

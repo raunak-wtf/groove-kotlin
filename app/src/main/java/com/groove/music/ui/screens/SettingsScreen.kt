@@ -45,7 +45,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.groove.music.BuildConfig
-import com.groove.music.data.SettingsStore
 import com.groove.music.ui.LocalGrooveContainer
 import com.groove.music.ui.components.GrooveArtwork
 import com.groove.music.ui.components.GrooveChip
@@ -76,7 +75,6 @@ fun SettingsScreen() {
     val status by remember(player) {
         player.state.map { it.connected to it.queue.size }.distinctUntilChanged()
     }.collectAsState(initial = false to 0)
-    var serverUrl by remember(baseUrl) { mutableStateOf(baseUrl) }
     val toast = { message: String -> Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
 
     var editing by remember(session?.user?.id, baseUrl, mode.offline) { mutableStateOf(false) }
@@ -229,34 +227,6 @@ fun SettingsScreen() {
                         )
                     }
                 }
-            }
-        }
-        if (!mode.offline) item {
-            SettingsCard(title = "Server") {
-                OutlinedTextField(
-                    value = serverUrl,
-                    onValueChange = { serverUrl = it },
-                    label = { Text("Groove server URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            container.settings.setBaseUrl(serverUrl)
-                            serverUrl = SettingsStore.normalizeUrl(serverUrl)
-                            toast("Server URL saved")
-                        },
-                        shape = CircleShape,
-                    ) { Text("Save") }
-                    TextButton(onClick = { serverUrl = baseUrl }) { Text("Reset") }
-                }
-                Text(
-                    "Streaming, artwork and offline downloads use this server.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
         item {

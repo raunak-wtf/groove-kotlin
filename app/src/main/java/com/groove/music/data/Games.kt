@@ -20,6 +20,19 @@ internal fun gameOrigin(value: String): Boolean {
     return uri.isHttps && uri.host in hosts && uri.port == 443 && uri.username.isEmpty() && uri.password.isEmpty()
 }
 
+// The remote multiplayer API and fonts may supply resources, never top-level pages.
+private val gameResources = setOf(
+    "c--6ecbd6de-ec9c-44cb-a128-af1eb8870e47-prod.lovable.cloud",
+    "fonts.googleapis.com", "fonts.gstatic.com",
+)
+internal fun gameRequestAllowed(value: String, mainFrame: Boolean): Boolean {
+    if (gameOrigin(value)) return true
+    if (mainFrame) return false
+    val uri = value.toHttpUrlOrNull() ?: return false
+    return uri.isHttps && uri.host in gameResources && uri.port == 443 &&
+        uri.username.isEmpty() && uri.password.isEmpty()
+}
+
 internal data class GameLink(val slug: String, val room: String? = null) {
     fun share() = "https://$HOST/games/play?game=$slug&room=${requireNotNull(room)}"
 

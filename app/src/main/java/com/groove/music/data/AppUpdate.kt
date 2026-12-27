@@ -29,6 +29,7 @@ data class ReleaseInfo(
     val apk: String,
     val sha256: String,
     val sizeBytes: Long,
+    val releaseSignature: String = "",
 )
 
 internal fun parseRelease(json: String): ReleaseInfo? = try {
@@ -59,13 +60,19 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
     internal val cleanup = scope.launch {
         runCatching { files.clean(BuildConfig.VERSION_CODE) }
     }
-    private val client = OkHttpClient()
+    private val client = OkHttpClient.Builder().followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
+            val req = chain.request()
+            if (!updateDestination(req.url, req.tag(ReleaseInfo::class.java) != null))
+                throw IOException("Unexpected update destination")
+            chain.proceed(req)
+        }.build()
     private val _states = MutableStateFlow<UpdateState>(restore())
     val states = _states.asStateFlow()
     private val base get() = baseUrl.trimEnd('/')
 
     private fun restore(): UpdateState {
-        val saved = prefs.getString("release", null)?.let(::parseRelease) ?: return UpdateState.Hidden
+        val saved = prefs.getString("release", null)?.let(::parseRelease)?.takeIf { it.trusted() } ?: return UpdateState.Hidden
         return if (isNewerRelease(saved.versionCode, BuildConfig.VERSION_CODE) &&
             saved.versionCode != prefs.getInt("dismissed", 0)) UpdateState.Available(saved)
             else UpdateState.Hidden
@@ -93,7 +100,7 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
                     val source = response.body.source()
                     if (source.request(32769L)) return@use null
                     val body = source.readUtf8()
-                    parseRelease(body)?.also { ui.receive(body) }
+                    parseRelease(body)?.takeIf { it.trusted() }?.also { ui.receive(body) }
                 } ?: return@withLock "Couldn’t check for updates. Try again."
                 lastSuccess = now
                 val saved = prefs.edit().putString("release", Json.encodeToString(info))
@@ -127,19 +134,21 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
             val target = files.apk(info.versionCode)
             val temp = files.partial(info.versionCode)
             try {
+                if (!info.trusted()) throw IOException("Unverified update notice")
                 cleanup.join()
                 files.prepare()
-                if (target.matchesRelease(info)) {
+                if (target.trustedInstaller(context, info)) {
                     _states.value = UpdateState.Ready(info, target)
-                    install(target)
+                    launchInstaller(target)
                     return@launch
                 }
                 if (target.exists() && !target.delete()) throw IOException("Cannot replace update")
-                val request = Request.Builder().url("$base${info.apk}").build()
+                val request = Request.Builder().url("$base${info.apk}").tag(ReleaseInfo::class.java, info).build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
                     val declared = response.body.contentLength()
-                    val total = if (declared > 0) declared else info.sizeBytes
+                    if (declared >= 0 && declared != info.sizeBytes) throw IOException("Incorrect download size")
+                    val total = info.sizeBytes
                     var read = 0L
                     temp.outputStream().use { output ->
                         response.body.byteStream().use { input ->
@@ -147,6 +156,7 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
                             while (true) {
                                 val count = input.read(buffer)
                                 if (count < 0) break
+                                if (read + count > total) throw IOException("Update too large")
                                 output.write(buffer, 0, count)
                                 read += count
                                 _states.value = UpdateState.Downloading(read, total)
@@ -154,11 +164,14 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
                         }
                     }
                     if (read != info.sizeBytes) throw IOException("Incomplete download")
-                    if (!temp.matchesRelease(info)) throw IOException("Update failed verification")
                     if (!temp.renameTo(target)) throw IOException("Cannot save update")
+                    if (!target.trustedInstaller(context, info)) {
+                        target.delete()
+                        throw IOException("Update signature or package verification failed")
+                    }
                     runCatching { files.clean(BuildConfig.VERSION_CODE, target) }
                     _states.value = UpdateState.Ready(info, target)
-                    install(target)
+                    launchInstaller(target)
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -179,6 +192,15 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
     }
 
     fun install(file: File) {
+        val ready = _states.value as? UpdateState.Ready ?: return
+        if (file != ready.file) return
+        scope.launch {
+            if (file.trustedInstaller(context, ready.info)) launchInstaller(file)
+            else _states.compareAndSet(ready, UpdateState.Failed(ready.info, "Update failed verification"))
+        }
+    }
+
+    private fun launchInstaller(file: File) {
         val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW)

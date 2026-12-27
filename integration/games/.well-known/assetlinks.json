@@ -1,8 +1,15 @@
-[{
-  "relation": ["delegate_permission/common.handle_all_urls"],
-  "target": {
-    "namespace": "android_app",
-    "package_name": "com.groove.music",
-    "sha256_cert_fingerprints": ["77:37:3B:71:06:25:AF:B5:BE:B8:B2:EE:D4:09:EB:CB:EC:AB:2B:48:31:15:39:87:4C:5B:5F:E0:D3:B7:EC:79"]
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.groove.music",
+      "sha256_cert_fingerprints": [
+        "77:37:3B:71:06:25:AF:B5:BE:B8:B2:EE:D4:09:EB:CB:EC:AB:2B:48:31:15:39:87:4C:5B:5F:E0:D3:B7:EC:79",
+        "C7:78:57:80:03:43:0F:54:7C:54:A0:99:D7:77:FB:91:51:66:EA:2B:02:3C:96:14:7A:A6:D3:BF:7D:AA:B8:E2"
+      ]
+    }
   }
-}]
+]

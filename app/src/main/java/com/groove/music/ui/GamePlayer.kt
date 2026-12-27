@@ -162,6 +162,7 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                         val assets = context.assets
                         WebView(context).apply {
                             web = this
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                             settings.apply {
                                 if (retry > 0) cacheMode = WebSettings.LOAD_NO_CACHE
                                 javaScriptEnabled = true
@@ -175,14 +176,29 @@ internal fun GamePlayer(session: GameSession, user: User, sharing: Boolean, leav
                                 allowContentAccess = false
                                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                 javaScriptCanOpenWindowsAutomatically = false
+                                setSupportMultipleWindows(false)
+                                setGeolocationEnabled(false)
+                                safeBrowsingEnabled = true
+                                allowFileAccessFromFileURLs = false
+                                allowUniversalAccessFromFileURLs = false
                             }
                             overScrollMode = View.OVER_SCROLL_NEVER
                             keepScreenOn = true
                             isFocusableInTouchMode = true
                             webChromeClient = WebChromeClient()
                             webViewClient = object : WebViewClient() {
-                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                                    if (useBundle) BundledGames.intercept(assets, request, game.slug) else null
+                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                                    if (!gameRequestAllowed(request.url.toString(), request.isForMainFrame)) {
+                                        return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), null)
+                                    }
+                                    return if (useBundle) BundledGames.intercept(assets, request, game.slug) else null
+                                }
+                                override fun onPageStarted(view: WebView, value: String, favicon: android.graphics.Bitmap?) {
+                                    if (!gameOrigin(value)) {
+                                        view.stopLoading()
+                                        if (web === view) problem = loadError
+                                    }
+                                }
 
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                     val next = request.url.toString()

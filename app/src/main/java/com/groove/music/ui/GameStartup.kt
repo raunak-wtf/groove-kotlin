@@ -10,9 +10,11 @@ internal fun gameFrame(url: String): String {
     val src = url.toHttpUrl().toString().replace("&", "&amp;").replace("\"", "&quot;")
         .replace("<", "&lt;").replace(">", "&gt;")
     return """<!doctype html><html><head>
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+        <meta name="referrer" content="no-referrer">
         <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
         <style>html,body,iframe{width:100%;height:100%;margin:0;border:0;display:block;overflow:hidden}</style>
-        </head><body><iframe id="game" title="Game" src="$src" allow="fullscreen; autoplay" allowfullscreen></iframe></body></html>"""
+        </head><body><iframe id="game" title="Game" src="$src" sandbox="allow-scripts allow-same-origin allow-pointer-lock" allow="fullscreen; autoplay; camera 'none'; microphone 'none'; geolocation 'none'" allowfullscreen></iframe></body></html>"""
 }
 
 // One layout correction for old WebViews. Rendering is never gated on DOM contents.

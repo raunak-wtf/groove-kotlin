@@ -71,6 +71,6 @@ class AppContainer(private val context: GrooveApp) {
 // independent of the media service, and account keys.
 class GrooveApp : Application() {
     internal val connectivity by lazy { com.groove.music.data.Connectivity(this) }
-    internal val updater by lazy { com.groove.music.data.AppUpdate(this, BuildConfig.GROOVE_BASE_URL) }
+    internal val updater by lazy { com.groove.music.data.AppUpdate(this, "https://groove.raunak.wtf") }
     val container by lazy { AppContainer(this) }
 }
