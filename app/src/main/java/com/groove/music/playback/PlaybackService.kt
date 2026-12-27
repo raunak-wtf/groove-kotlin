@@ -85,7 +85,7 @@ class PlaybackService : MediaSessionService() {
                 .build(),
         )
         val sources = DataSource.Factory {
-            OfflineDataSource(app.container.downloads, app.container.api) { app.container.settings.youtubeQuality.value }
+            OfflineDataSource(app.container.downloads, app.container.api, app.connectivity) { app.container.settings.youtubeQuality.value }
         }
         val extractors = DefaultExtractorsFactory().setConstantBitrateSeekingAlwaysEnabled(true)
         val manager = getSystemService(android.app.ActivityManager::class.java)
@@ -94,7 +94,9 @@ class PlaybackService : MediaSessionService() {
         val exo = ExoPlayer.Builder(this)
             .apply {
                 setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(20000, if (constrained) 40000 else 60000, 900, 2500)
+                    // Refill before a slow origin or a stalled range can drain the reserve.
+                    .setBufferDurationsMs(if (constrained) 32_000 else 45_000,
+                        if (constrained) 55_000 else 75_000, 1_500, 5_000)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .setTargetBufferBytes((if (constrained) 3 else 5) * 1024 * 1024)
                     .build())
@@ -143,12 +145,29 @@ class PlaybackService : MediaSessionService() {
             val notification = session.mediaNotificationControllerInfo ?: return
             session.setMediaButtonPreferences(notification, controls.buttonsFor(exo.currentMediaItem?.mediaId))
         }
+        fun updateReserve() {
+            PlaybackPriority.observe(exo.isPlaying,
+                exo.playWhenReady && exo.playbackState == Player.STATE_BUFFERING,
+                exo.totalBufferedDuration, exo.playbackParameters.speed)
+        }
+        // Buffered duration can fall without a state transition. Sample on the
+        // player thread, only during playback, even with the activity closed.
+        var reserveJob: Job? = null
         // The app controller can publish its optimistic queue before ExoPlayer receives it.
         exo.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
-                val buffering = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING
-                PlaybackPriority.active = buffering || player.isPlaying
-                PlaybackPriority.buffering = buffering
+                updateReserve()
+                if (player.isPlaying && reserveJob == null) {
+                    reserveJob = lifecycleScope.launch {
+                        while (activePlayer === exo && exo.isPlaying) {
+                            kotlinx.coroutines.delay(1000)
+                            if (activePlayer === exo) updateReserve()
+                        }
+                    }
+                } else if (!player.isPlaying) {
+                    reserveJob?.cancel()
+                    reserveJob = null
+                }
                 if (events.containsAny(
                         Player.EVENT_PLAY_WHEN_READY_CHANGED,
                         Player.EVENT_MEDIA_ITEM_TRANSITION,
@@ -196,8 +215,7 @@ class PlaybackService : MediaSessionService() {
         player = null
         if (activePlayer === released) {
             activePlayer = null
-            PlaybackPriority.active = false
-            PlaybackPriority.buffering = false
+            PlaybackPriority.observe(false, false, 0, 1f)
         }
         super.onDestroy()
     }

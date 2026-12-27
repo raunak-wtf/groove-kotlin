@@ -6,6 +6,7 @@ import com.groove.music.playback.ResumeInput
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.*
+import kotlinx.coroutines.async
 import okhttp3.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -76,6 +77,44 @@ class PlaybackPriorityTest {
             pool.shutdownNow()
             audio.connectionPool.evictAll()
             base.connectionPool.evictAll()
+        }
+    }
+
+    @Test fun slowsTransfersBeforeStallingAndWaitsForSafeReserve() {
+        try {
+            PlaybackPriority.observe(true, false, 30_000, 1f)
+            assertFalse(PlaybackPriority.protectAudio)
+            val healthy = PlaybackPriority.downloadDelayMs(8192)
+            PlaybackPriority.observe(true, false, 7_999, 1f)
+            assertTrue(PlaybackPriority.protectAudio)
+            assertFalse(PlaybackPriority.buffering)
+            assertTrue(PlaybackPriority.downloadDelayMs(8192) > healthy)
+            assertEquals(6_000L, PlaybackPriority.pollMs(500))
+            PlaybackPriority.observe(true, false, 12_000, 1f)
+            assertTrue(PlaybackPriority.protectAudio)
+            PlaybackPriority.observe(true, false, 16_000, 1f)
+            assertFalse(PlaybackPriority.protectAudio)
+            PlaybackPriority.observe(true, false, 15_000, 2f)
+            assertTrue(PlaybackPriority.protectAudio)
+            PlaybackPriority.observe(false, false, 0, 1f)
+            assertFalse(PlaybackPriority.protectAudio)
+            assertEquals(0L, PlaybackPriority.downloadDelayMs(8192))
+        } finally {
+            PlaybackPriority.observe(false, false, 0, 1f)
+        }
+    }
+
+    @Test fun deferredTransfersResumeWhenAudioRecovers() = kotlinx.coroutines.runBlocking {
+        try {
+            PlaybackPriority.observe(false, true, 0, 1f)
+            val deferred = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                PlaybackPriority.yieldForAudio(5000)
+            }
+            assertFalse(deferred.isCompleted)
+            PlaybackPriority.observe(true, false, 19_000, 1f)
+            kotlinx.coroutines.withTimeout(1500) { deferred.await() }
+        } finally {
+            PlaybackPriority.observe(false, false, 0, 1f)
         }
     }
 }

@@ -182,4 +182,24 @@ class YouTubeAudioTest {
             part(bytes.copyOfRange(first.toInt(), end), "bytes $first-$last/${bytes.size}")
         }.use { assertArrayEquals(bytes, it.readBytes()) }
     }
+
+    @Test fun interruptedRangeWaitsForNetworkAndContinuesFromCachedIntro() {
+        val data = ByteArray(83_000) { (it % 247).toByte() }
+        val ranges = mutableListOf<Int>()
+        var gates = 0
+        val client = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val range = chain.request().header("Range")!!.removePrefix("bytes=")
+            val first = range.substringBefore("-").toInt()
+            val last = range.substringAfter("-").toInt()
+            ranges += first
+            if (first > 0) assertEquals(ranges.size - 1, gates)
+            if (ranges.size == 3) throw java.net.SocketTimeoutException("lost connection")
+            val stop = if (ranges.size == 2) first + 2000 else last + 1
+            part(data.copyOfRange(first, stop), "bytes $range/${data.size}")
+        }.build()
+        val audio = YouTubeAudio(client) { _,_,_,_ -> YouTubeAudio.parse(id, response(data.size)) }
+        audio.open(id, beforeRange = { gates++ }).use { assertArrayEquals(data, it.readBytes()) }
+        assertEquals(listOf(0, 65536, 67536, 67536), ranges)
+        assertEquals(3, gates)
+    }
 }

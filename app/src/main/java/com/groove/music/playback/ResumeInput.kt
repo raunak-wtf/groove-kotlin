@@ -70,6 +70,7 @@ internal class ResumeInput(
             if (closed || Thread.currentThread().isInterrupted) throw InterruptedIOException()
             try {
                 if (response == null) connect()
+                if (remaining == 0L) return -1
                 val max = if (remaining < 0) len else minOf(remaining, len.toLong()).toInt()
                 val n = response!!.body.byteStream().read(buffer, off, max)
                 if (n < 0) {
@@ -86,6 +87,7 @@ internal class ResumeInput(
                 if (position - lastFailureAt >= 256 * 1024L) retries = 0
                 lastFailureAt = position
                 if (closed || Thread.currentThread().isInterrupted || retries++ >= 2) throw e
+                if (retries == 2) com.groove.music.data.waitForRangeRetry()
             }
         }
     }

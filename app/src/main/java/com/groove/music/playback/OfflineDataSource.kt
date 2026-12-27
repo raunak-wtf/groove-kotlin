@@ -21,6 +21,7 @@ import java.nio.channels.SeekableByteChannel
 internal class OfflineDataSource(
     private val downloads: DownloadStore,
     private val api: GrooveApi,
+    private val connectivity: com.groove.music.data.Connectivity,
     private val selection: () -> YouTubeQuality,
 ) : BaseDataSource(false) {
     // Media3 reopens a progressive source at byte offsets. Keep the same encoding across seeks.
@@ -40,8 +41,9 @@ internal class OfflineDataSource(
         if (stream == null && dataSpec.uri.scheme == "groove-yt") {
             if (audioId == null || id != "yt:$audioId") throw IOException("Invalid YouTube media item")
             transferInitializing(dataSpec)
+            connectivity.awaitAudioNetwork()
             val source = quality.open(dataSpec.position) { tier ->
-                NativeMusic.shared.open(audioId, dataSpec.position, dataSpec.length, tier)
+                NativeMusic.shared.open(audioId, dataSpec.position, dataSpec.length, tier, beforeRange = connectivity::awaitAudioNetwork)
             }
             streamingYoutube = true
             uri = dataSpec.uri
@@ -55,6 +57,7 @@ internal class OfflineDataSource(
             transferInitializing(dataSpec)
             val url = api.audioUrl(audioId).toHttpUrl()
             val source = ResumeInput(dataSpec.position, dataSpec.length) { offset ->
+                connectivity.awaitAudioNetwork()
                 val target = url.newBuilder().addQueryParameter("grooveOffset", offset.toString()).build()
                 val request = Request.Builder().url(target).header("Accept-Encoding", "identity").build()
                 api.audioClient.newCall(request).execute()

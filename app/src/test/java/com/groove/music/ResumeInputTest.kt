@@ -56,4 +56,18 @@ class ResumeInputTest {
                 (bytes.size - from).toLong())
         }.use { assertArrayEquals(bytes, it.readBytes()) }
     }
+
+    @Test fun socketTimeoutDuringRecoveryDoesNotSkipOrRepeatAudio() {
+        val bytes = ByteArray(320_000) { (it % 173).toByte() }
+        val offsets = mutableListOf<Long>()
+        ResumeInput(0,-1) { offset ->
+            offsets += offset
+            when (offsets.size) {
+                1 -> response(bytes.copyOf(93_500), declared = bytes.size.toLong())
+                2 -> throw java.net.SocketTimeoutException("Wi-Fi switch")
+                else -> response(bytes.copyOfRange(offset.toInt(),bytes.size), "bytes $offset-${bytes.lastIndex}/${bytes.size}")
+            }
+        }.use { assertArrayEquals(bytes, it.readBytes()) }
+        assertEquals(listOf(0L, 93500L, 93500L), offsets)
+    }
 }

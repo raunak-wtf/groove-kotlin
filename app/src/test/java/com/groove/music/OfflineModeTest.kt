@@ -75,4 +75,33 @@ class OfflineModeTest {
         assertEquals(downloadSuffix("bob", ""), downloadSuffix("bob", "alice"))
         assertNotEquals(downloadSuffix("alice", ""), downloadSuffix("bob", ""))
     }
+
+    @Test fun activeStreamSurvivesBriefHandoffButManualOfflineStillWins() {
+        val timers = mutableListOf<CompletableDeferred<Unit>>()
+        val policy = ModePolicy(Mode(true, false), CoroutineScope(Dispatchers.Unconfined)) {
+            assertEquals(15_000L, it)
+            val timer = CompletableDeferred<Unit>()
+            timers += timer
+            timer.await()
+        }
+        try {
+            PlaybackPriority.observe(true, false, 24_000, 1f)
+            policy.network(false)
+            assertTrue(policy.switchingNetwork)
+            assertFalse(policy.mode.value.offline)
+            policy.network(true)
+            timers.first().complete(Unit)
+            assertFalse(policy.switchingNetwork)
+            assertFalse(policy.mode.value.offline)
+            policy.network(false)
+            policy.manual(true)
+            assertTrue(policy.mode.value.offline)
+            assertFalse(policy.switchingNetwork)
+            policy.manual(false)
+            timers.last().complete(Unit)
+            assertTrue(policy.mode.value.offline)
+        } finally {
+            PlaybackPriority.observe(false, false, 0, 1f)
+        }
+    }
 }

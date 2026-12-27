@@ -15,7 +15,8 @@ internal data class Mode(val validated: Boolean, val manual: Boolean) {
 internal class ModePolicy(initial: Mode, private val scope: CoroutineScope, private val waitFor: suspend (Long) -> Unit = { delay(it) }) {
     private val state = MutableStateFlow(initial)
     val mode = state.asStateFlow()
-    private var candidate = initial.validated
+    @Volatile private var candidate = initial.validated
+    val switchingNetwork get() = !candidate && !state.value.offline
     private var pending: Job? = null
 
     fun network(valid: Boolean) {
@@ -23,7 +24,12 @@ internal class ModePolicy(initial: Mode, private val scope: CoroutineScope, priv
         candidate = valid
         pending?.cancel()
         if (valid != state.value.validated) pending = scope.launch {
-            waitFor(if (valid) 5000L else 3000L)
+            // Short Wi-Fi handoffs should not clear a playing queue and its buffer.
+            waitFor(when {
+                valid -> 5000L
+                PlaybackPriority.active -> 15_000L
+                else -> 3000L
+            })
             state.update { it.copy(validated = valid) }
         }
     }
@@ -59,6 +65,21 @@ internal class Connectivity(context: Context) {
         }, android.os.Handler(android.os.Looper.getMainLooper()))
         active = manager.activeNetwork
         policy.network(valid(manager.getNetworkCapabilities(active)))
+    }
+
+    // Only called on Media3's blocking loader thread before a network open.
+    // Keep reading an existing socket normally while Android revalidates Wi-Fi.
+    internal fun awaitAudioNetwork() {
+        val until = android.os.SystemClock.elapsedRealtime() + 15_000
+        while (policy.switchingNetwork && android.os.SystemClock.elapsedRealtime() < until) {
+            try {
+                Thread.sleep(100)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw java.io.InterruptedIOException()
+            }
+        }
+        if (offline || policy.switchingNetwork) throw java.io.IOException("Offline")
     }
 
     fun manual(value: Boolean) {

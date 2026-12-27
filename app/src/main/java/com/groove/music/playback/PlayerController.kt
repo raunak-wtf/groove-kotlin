@@ -812,6 +812,12 @@ class PlayerController(
         }
         if (offline) return
         val token = container.session.token() ?: return
+        // Buffering is not a pause. Avoid uploading the entire queue on
+        // each rebuffer and competing with the next audio range.
+        if (c?.playWhenReady == true && c.playbackState == Player.STATE_BUFFERING) {
+            syncJob?.cancel()
+            return
+        }
         val active = c?.isPlaying == true
         if (songs.isEmpty() || (!active && uploadedId == null)) return
         val now = android.os.SystemClock.elapsedRealtime()
@@ -823,6 +829,7 @@ class PlayerController(
         syncJob?.cancel()
         syncJob = scope.launch(Dispatchers.IO) {
             kotlinx.coroutines.delay(400)
+            if (active) com.groove.music.data.PlaybackPriority.yieldForAudio(6_000)
             runCatching { api.saveQueue(saved.queue, state.currentIndex, saved.positionMs, active, token) }
         }
     }

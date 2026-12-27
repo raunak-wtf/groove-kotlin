@@ -47,6 +47,11 @@ internal class YouTubeAudio(
 
     // Signed-out catalog profiles. The only usable responses are public, direct audio URLs.
     private val profiles = listOf(null, YouTubeClient.VISIONOS_0_1)
+    // A slow encrypted download must not hold up playback on the same HTTP/2 connection.
+    private val downloadClient by lazy {
+        client.newBuilder().connectionPool(okhttp3.ConnectionPool(1, 1, TimeUnit.MINUTES))
+            .dispatcher(okhttp3.Dispatcher()).build()
+    }
     private val lookup = client.newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
 
     private fun resolve(
@@ -88,6 +93,8 @@ internal class YouTubeAudio(
         start: Long = 0,
         length: Long = -1,
         quality: YouTubeQuality = YouTubeQuality.HIGH,
+        beforeRange: () -> Unit = {},
+        download: Boolean = false,
     ): AudioInput {
         val format = resolve(id, quality = quality)
         val cacheKey = key(id, quality)
@@ -101,8 +108,10 @@ internal class YouTubeAudio(
                 if (next.itag != format.itag || next.bytes != format.bytes) throw IOException("Audio format changed")
                 active = next
             }
+            beforeRange()
             if (active.expires <= System.currentTimeMillis()) refresh()
-            fun fetch() = client.newCall(mediaRequest(active, position, end)).execute()
+            val transport = if (download) downloadClient else client
+            fun fetch() = transport.newCall(mediaRequest(active, position, end)).execute()
             val response = fetch()
             if (response.code == 401 || response.code == 403 || response.code == 410) {
                 response.close()
@@ -234,6 +243,7 @@ internal class AudioInput(
                 if (cursor - lastFailureAt >= 256 * 1024L) retries = 0
                 lastFailureAt = cursor
                 if (e is YouTubeUnavailable || closed || retries++ >= 2) throw e
+                if (retries == 2) waitForRangeRetry()
             }
         }
     }
@@ -242,6 +252,17 @@ internal class AudioInput(
         closed = true
         response?.close()
         response = null
+    }
+}
+
+// The first retry is immediate. Space the second one out for brief socket
+// failures, and let Media3 interrupt the wait when the user seeks or skips.
+internal fun waitForRangeRetry() {
+    try {
+        Thread.sleep(350L)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        throw InterruptedIOException()
     }
 }
 

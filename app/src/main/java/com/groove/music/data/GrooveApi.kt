@@ -525,9 +525,7 @@ class GrooveApi(
         attachmentSlot.acquire()
         try {
             // Let the first audio buffer fill before starting a large multipart upload.
-            kotlinx.coroutines.withTimeoutOrNull(5000L) {
-                while (PlaybackPriority.buffering) kotlinx.coroutines.delay(200)
-            }
+            PlaybackPriority.yieldForAudio(6_000)
             return sendAttachment(file, mime)
         } finally {
             attachmentSlot.release()

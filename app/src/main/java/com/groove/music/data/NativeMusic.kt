@@ -96,13 +96,15 @@ internal class NativeMusic(
         start: Long = 0,
         length: Long = -1,
         quality: YouTubeQuality = YouTubeQuality.NORMAL,
+        beforeRange: () -> Unit = {},
+        download: Boolean = false,
     ): AudioInput {
         val song = synchronized(metadata) { metadata[id] }
         // Revalidate a previously selected recording on a fresh load. A range reopen
         // must continue from the same recording, even when its signed URL expires.
         val chosen = if (start == 0L && song != null) resolve(song, quality).first
             else synchronized(choices) { choices[key(id, quality)] } ?: id
-        return audio.open(chosen, start, length, quality)
+        return audio.open(chosen, start, length, quality, beforeRange, download)
     }
 
     companion object { val shared by lazy { NativeMusic() } }

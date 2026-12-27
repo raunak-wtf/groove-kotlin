@@ -23,7 +23,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 
     private suspend fun download(): Result = withContext(Dispatchers.IO) {
-        kotlinx.coroutines.withTimeoutOrNull(8000L) { while (PlaybackPriority.buffering) kotlinx.coroutines.delay(250) }
+        PlaybackPriority.yieldForAudio(12_000)
         val app = applicationContext as GrooveApp
         if (app.container.connectivity.offline) return@withContext Result.retry()
         val store = app.container.downloads
@@ -48,10 +48,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                         if (store !== app.container.downloads || app.container.connectivity.offline) throw IOException("Offline")
                         // Pace large transfers while music is active, with extra headroom on rebuffer.
                         val count = input.read(buffer, 0, if (PlaybackPriority.active) 8192 else buffer.size)
-                        if (count > 0 && PlaybackPriority.active) {
-                            val rate = if (PlaybackPriority.buffering) 32 else 256
-                            kotlinx.coroutines.delay((count.toLong() * 1000 / (rate * 1024)).coerceAtLeast(1))
-                        }
+                        val pause = PlaybackPriority.downloadDelayMs(count)
+                        if (pause > 0) kotlinx.coroutines.delay(pause)
                         if (count < 0) break
                         output.write(buffer, 0, count)
                         written += count
@@ -77,7 +75,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val videoId = song.youtubeId
             if (videoId != null) {
                 NativeMusic.shared.register(song)
-                return@withContext NativeMusic.shared.open(videoId, quality = quality).use { source ->
+                return@withContext NativeMusic.shared.open(videoId, quality = quality, download = true).use { source ->
                     save(source, source.length, source.format.metadata(song), source.format.bitrate.takeIf { it > 0 })
                 }
             }
