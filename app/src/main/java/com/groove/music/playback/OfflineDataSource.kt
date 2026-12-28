@@ -26,7 +26,7 @@ internal class OfflineDataSource(
 ) : BaseDataSource(false) {
     // Media3 reopens a progressive source at byte offsets. Keep the same encoding across seeks.
     private val quality = com.groove.music.data.StreamingTier(selection)
-    private var streamingYoutube = false
+    private val pin = com.groove.music.data.RecordingPin()
     private var local: SeekableByteChannel? = null
     private var remote: InputStream? = null
     private var uri: Uri? = null
@@ -35,7 +35,7 @@ internal class OfflineDataSource(
     override fun open(dataSpec: DataSpec): Long {
         val id = dataSpec.key
         val audioId = dataSpec.uri.lastPathSegment
-        val stream = if (!streamingYoutube && id != null && audioId != null) downloads.openAudio(id, audioId) else null
+        val stream = if (pin.recording == null && id != null && audioId != null) downloads.openAudio(id, audioId) else null
         if (stream == null && api.offline()) throw IOException("This track isn’t downloaded")
         if (id != null) downloads.noteSource(id, stream != null)
         if (stream == null && dataSpec.uri.scheme == "groove-yt") {
@@ -43,9 +43,9 @@ internal class OfflineDataSource(
             transferInitializing(dataSpec)
             connectivity.awaitAudioNetwork()
             val source = quality.open(dataSpec.position) { tier ->
-                NativeMusic.shared.open(audioId, dataSpec.position, dataSpec.length, tier, beforeRange = connectivity::awaitAudioNetwork)
+                NativeMusic.shared.open(audioId, dataSpec.position, dataSpec.length, tier,
+                    beforeRange = connectivity::awaitAudioNetwork, session = pin)
             }
-            streamingYoutube = true
             uri = dataSpec.uri
             remote = source
             transferStarted(dataSpec)

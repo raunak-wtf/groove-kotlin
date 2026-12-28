@@ -115,6 +115,44 @@ class YouTubeAudioTest {
         assertEquals(2, resolutions)
     }
 
+    @Test fun cappedRangesContinueWithoutRepeatingBytes() {
+        val bytes = ByteArray(16) { it.toByte() }
+        val format = YouTubeAudio.parse(id, response(bytes.size))
+        val offsets = mutableListOf<Long>()
+        AudioInput(format, 2, 11) { first, requested, _ ->
+            offsets += first
+            val end = minOf(first + 3, requested)
+            part(bytes.copyOfRange(first.toInt(), end.toInt() + 1), "bytes $first-$end/16")
+        }.use { assertArrayEquals(bytes.copyOfRange(2, 13), it.readBytes()) }
+        assertEquals(listOf(2L, 6L, 10L), offsets)
+    }
+
+    @Test fun staleRefreshCannotPoisonNextPlay() {
+        var resolutions = 0
+        val client = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            when (chain.request().header("Range")) {
+                "bytes=0-65535" -> part(ByteArray(65536) { resolutions.toByte() }, "bytes 0-65535/65540")
+                else -> part(byteArrayOf(), "", 403)
+            }
+        }.build()
+        val audio = YouTubeAudio(client) { _, _, _, _ ->
+            resolutions++
+            YouTubeAudio.parse(id, response(65540))
+        }
+        assertThrows(IOException::class.java) { audio.open(id, 65536).use { it.read() } }
+        assertEquals(2, resolutions)
+        audio.open(id).use { assertEquals(3, it.read()) }
+    }
+
+    @Test fun timeoutIsNotMaskedByAProfileWithoutAudio() {
+        assertThrows(java.net.SocketTimeoutException::class.java) {
+            firstPlayable(listOf(1, 2)) {
+                if (it == 1) throw java.net.SocketTimeoutException()
+                throw YouTubeUnavailable("No format")
+            }
+        }
+    }
+
     @Test fun previousDownloadIndexRemainsReadable() {
         val saved = DownloadedSong(track.asSong(), "/private/song.cache", 100, 1000)
         val json = kotlinx.serialization.json.Json

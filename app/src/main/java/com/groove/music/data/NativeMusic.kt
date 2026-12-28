@@ -33,7 +33,7 @@ internal class NativeMusic(
             withTimeoutOrNull(4500) {
                 YouTubeSource.search("${song.title.substringBefore('|')} ${song.primaryArtist.name}".take(120))
                     .map { it.asSong() }
-            }.orEmpty()
+            } ?: throw java.net.SocketTimeoutException("Recording lookup timed out")
         }
     },
     private val prepare: (String, YouTubeQuality) -> AudioFormat = audio::prepare,
@@ -61,19 +61,22 @@ internal class NativeMusic(
             if (pinned != null) {
                 try {
                     return pinned to prepare(pinned, quality)
-                } catch (e: IOException) {
-                    if (e is InterruptedIOException || Thread.currentThread().isInterrupted) throw e
+                } catch (e: YouTubeUnavailable) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
                     synchronized(choices) { choices.remove(cacheKey) }
                 }
             }
             try {
                 return id to prepare(id, quality)
-            } catch (e: IOException) {
-                if (e is InterruptedIOException || Thread.currentThread().isInterrupted || song.durationSec <= 0) throw e
+            } catch (e: YouTubeUnavailable) {
+                // A connectivity failure needs a retry on this recording, not a search.
+                if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
+                if (song.durationSec <= 0) throw e
                 val candidates = try { lookup(song) } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     throw InterruptedIOException()
-                } catch (_: Exception) { throw e }
+                } catch (failure: IOException) { throw failure }
+                catch (failure: Exception) { throw IOException("Recording lookup failed", failure) }
                 for (other in candidates.filter { sameRecording(song, it) }.distinctBy { it.id }.take(2)) {
                     val alternate = other.youtubeId ?: continue
                     if (alternate == pinned) continue
@@ -82,8 +85,8 @@ internal class NativeMusic(
                         if (!sameRecording(song, verified.metadata(other))) continue
                         synchronized(choices) { choices[cacheKey] = alternate }
                         return alternate to verified
-                    } catch (error: IOException) {
-                        if (error is InterruptedIOException || Thread.currentThread().isInterrupted) throw error
+                    } catch (_: YouTubeUnavailable) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
                     }
                 }
                 throw YouTubeUnavailable("Audio unavailable for this recording.")
@@ -98,16 +101,36 @@ internal class NativeMusic(
         quality: YouTubeQuality = YouTubeQuality.NORMAL,
         beforeRange: () -> Unit = {},
         download: Boolean = false,
+        session: RecordingPin? = null,
     ): AudioInput {
         val song = synchronized(metadata) { metadata[id] }
         // Revalidate a previously selected recording on a fresh load. A range reopen
         // must continue from the same recording, even when its signed URL expires.
-        val chosen = if (start == 0L && song != null) resolve(song, quality).first
+        val chosen = session?.recording ?: if (start == 0L && song != null) resolve(song, quality).first
             else synchronized(choices) { choices[key(id, quality)] } ?: id
-        return audio.open(chosen, start, length, quality, beforeRange, download)
+        val input = audio.open(chosen, start, length, quality, beforeRange, download)
+        if (session != null && !session.accept(chosen, input.format)) {
+            input.close()
+            throw IOException("Audio encoding changed during playback")
+        }
+        return input
     }
 
     companion object { val shared by lazy { NativeMusic() } }
+}
+
+/** One progressive media source can be reopened after a seek, retry, or network change. */
+internal class RecordingPin {
+    var recording: String? = null
+        private set
+    private var format: AudioFormat? = null
+
+    fun accept(id: String, next: AudioFormat): Boolean {
+        if (recording != null) return recording == id && format?.sameEncoding(next) == true
+        recording = id
+        format = next
+        return true
+    }
 }
 
 /** Allow one fallback before any bytes are consumed. Never splice encodings on seek. */

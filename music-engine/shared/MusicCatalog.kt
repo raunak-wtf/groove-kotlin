@@ -1,6 +1,7 @@
 package com.groove.music.data
 
 import com.metrolist.innertubex.InnerTube
+import com.metrolist.innertubex.extraction.StreamResolveException
 import com.metrolist.innertubex.models.YouTubeClient
 import com.metrolist.innertubex.pages.BrowsePage
 import com.metrolist.innertubex.pages.PlaylistPage
@@ -135,22 +136,40 @@ internal object MusicCatalog {
         forceAuto: Boolean = false,
     ): AudioFormat = try {
         runBlocking {
-            withTimeoutOrNull(5000) {
+            // The guest bootstrap and player request have separate network timeouts.
+            withTimeoutOrNull(8000) {
                 val session = guestSession()
                 if (profile == null || exclude.isNotEmpty()) {
                     return@withTimeoutOrNull streams.select(id, exclude, quality, forceAuto)
                 }
                 val response = session.player(profile, id)
-                if (response.status.value != 200) throw YouTubeUnavailable("Player unavailable")
+                when (response.status.value) {
+                    200 -> Unit
+                    401, 403, 404, 410 -> throw YouTubeUnavailable("No public audio")
+                    else -> throw IOException("Player request failed")
+                }
                 YouTubeAudio.parse(id, response.bodyAsText(), if (forceAuto) YouTubeQuality.NORMAL else quality)
-            } ?: throw YouTubeUnavailable("Player timed out")
+            } ?: throw java.net.SocketTimeoutException("Player timed out")
         }
     } catch (e: InterruptedException) {
         Thread.currentThread().interrupt()
         throw java.io.InterruptedIOException()
     } catch (e: IOException) {
         throw e
-    } catch (_: Exception) {
-        throw YouTubeUnavailable("Player unavailable")
+    } catch (e: CancellationException) {
+        throw java.io.InterruptedIOException("Player cancelled").apply { initCause(e) }
+    } catch (e: StreamResolveException) {
+        throw playerFailure(e)
+    } catch (e: Exception) {
+        throw IOException("Player request failed", e)
     }
+}
+
+internal fun playerFailure(error: StreamResolveException): IOException = when (error.reason) {
+    StreamResolveException.Reason.NETWORK, StreamResolveException.Reason.UNKNOWN ->
+        IOException("Could not reach the audio source", error)
+    StreamResolveException.Reason.NO_PLAYABLE_STREAM ->
+        if (error.cause != null) IOException("Audio lookup interrupted", error)
+        else YouTubeUnavailable("No playable stream")
+    else -> YouTubeUnavailable("No public audio for this track")
 }

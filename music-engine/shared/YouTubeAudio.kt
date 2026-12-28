@@ -13,6 +13,13 @@ import okhttp3.Request
 import okhttp3.Response
 
 internal class YouTubeUnavailable(message: String) : IOException(message)
+internal class StreamRenewalFailed : IOException("Audio link could not be renewed")
+
+private fun IOException.cancelled() = Thread.currentThread().isInterrupted ||
+    (this is InterruptedIOException && this !is java.net.SocketTimeoutException && message != "timeout")
+
+private fun Int.needsRenewal() = this == 401 || this == 403 || this == 404 || this == 410
+private val contentRange = Regex("""bytes (\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)
 
 enum class YouTubeQuality { NORMAL, HIGH }
 
@@ -23,6 +30,8 @@ internal data class AudioFormat(
     val profile: String = "", val headers: Map<String,String> = emptyMap(),
     val chunkBytes: Long = 1048576L,
 ) {
+    fun sameEncoding(other: AudioFormat) = itag == other.itag && bytes == other.bytes && mime == other.mime
+
     fun metadata(song: Song) = song.copy(
         title = title.ifBlank { song.title },
         primaryArtist = song.primaryArtist.copy(name = artist.ifBlank { song.primaryArtist.name }),
@@ -44,6 +53,12 @@ internal class YouTubeAudio(
     }
     private val locks = Array(16) { Any() }
     private fun key(id: String, quality: YouTubeQuality) = "$id:${quality.name}"
+
+    private fun discard(key: String, failed: AudioFormat) {
+        // Another player or the download worker may already have renewed this entry.
+        synchronized(recent) { if (recent[key] === failed) recent.remove(key) }
+        synchronized(intros) { if (intros[key]?.first === failed) intros.remove(key) }
+    }
 
     // Signed-out catalog profiles. The only usable responses are public, direct audio URLs.
     private val profiles = listOf(null, YouTubeClient.VISIONOS_0_1)
@@ -68,7 +83,8 @@ internal class YouTubeAudio(
             val (format, bytes) = firstPlayable(profiles) { profile ->
                 val choice = player(id, profile, rejected, quality)
                 if (choice.profile.isNotEmpty()) rejected.add(choice.profile)
-                if (stale != null && (stale.itag != choice.itag || stale.bytes != choice.bytes))
+                if (choice.expires <= System.currentTimeMillis()) throw IOException("Expired audio link")
+                if (stale != null && !stale.sameEncoding(choice))
                     throw IOException("Audio format changed")
                 val start = AudioInput(choice, 0, minOf(65536L, choice.bytes)) { from, to, audio ->
                     lookup.newCall(mediaRequest(audio, from, to)).execute()
@@ -105,7 +121,7 @@ internal class YouTubeAudio(
         return AudioInput(format, start, count, prefix) { position, end, _ ->
             fun refresh() {
                 val next = resolve(id, active, quality)
-                if (next.itag != format.itag || next.bytes != format.bytes) throw IOException("Audio format changed")
+                if (!next.sameEncoding(format)) throw IOException("Audio format changed")
                 active = next
             }
             beforeRange()
@@ -113,13 +129,17 @@ internal class YouTubeAudio(
             val transport = if (download) downloadClient else client
             fun fetch() = transport.newCall(mediaRequest(active, position, end)).execute()
             val response = fetch()
-            if (response.code == 401 || response.code == 403 || response.code == 410) {
+            if (response.code.needsRenewal()) {
                 response.close()
-                synchronized(recent) {
-                    if (recent[cacheKey] === active) recent.remove(cacheKey)
-                }
+                discard(cacheKey, active)
                 refresh()
-                fetch()
+                val renewed = fetch()
+                if (renewed.code.needsRenewal()) {
+                    renewed.close()
+                    discard(cacheKey, active)
+                    throw StreamRenewalFailed()
+                }
+                renewed
             } else response
         }
     }
@@ -172,7 +192,7 @@ internal class YouTubeAudio(
                 return selectAudio(formats, quality)
                     ?: throw YouTubeUnavailable("No direct audio available. Try the YouTube video player.")
             } catch (e: RuntimeException) {
-                throw YouTubeUnavailable("Couldn’t read this YouTube track. Try the video player.")
+                throw IOException("Invalid player response", e)
             }
         }
     }
@@ -200,14 +220,20 @@ internal class AudioInput(
         val end = minOf(cursor + format.chunkBytes, limit) - 1
         val r = fetch(cursor, end, format)
         val full = r.code == 200 && cursor == 0L && r.body.contentLength() == format.bytes
-        val partial = r.code == 206 && r.header("Content-Range") == "bytes $cursor-$end/${format.bytes}"
+        // A CDN can cap a 206 response below the requested end. Resume exactly
+        // after the returned range, without accepting another offset or file.
+        val range = if (r.code == 206) contentRange.matchEntire(r.header("Content-Range").orEmpty())?.groupValues else null
+        val partialEnd = range?.get(2)?.toLongOrNull()?.takeIf {
+            it in cursor..end && range[1].toLongOrNull() == cursor && range[3].toLongOrNull() == format.bytes
+        }
         val mime = r.body.contentType()
-        if ((!full && !partial) || (mime?.type != "audio" && mime?.toString() != "application/octet-stream")) {
+        if ((!full && partialEnd == null) || (mime?.type != "audio" && mime?.toString() != "application/octet-stream")) {
             r.close()
-            if (r.code in listOf(401, 403, 410)) throw YouTubeUnavailable("YouTube declined the stream. Try the video player.")
+            if (r.code.needsRenewal()) throw YouTubeUnavailable("Audio link declined")
+            if (r.code == 429) throw StreamRenewalFailed()
             throw IOException("Invalid YouTube audio response")
         }
-        until = if (full) limit else end + 1
+        until = if (partialEnd == null) limit else partialEnd + 1
         response = r
     }
 
@@ -242,7 +268,7 @@ internal class AudioInput(
                 // Recover again after sustained progress, but bound consecutive stalls.
                 if (cursor - lastFailureAt >= 256 * 1024L) retries = 0
                 lastFailureAt = cursor
-                if (e is YouTubeUnavailable || closed || retries++ >= 2) throw e
+                if (e is YouTubeUnavailable || e is StreamRenewalFailed || e.cancelled() || closed || retries++ >= 2) throw e
                 if (retries == 2) waitForRangeRetry()
             }
         }
@@ -267,14 +293,16 @@ internal fun waitForRangeRetry() {
 }
 
 internal fun <T, R> firstPlayable(profiles: List<T>, verify: (T) -> R): R {
-    var last: IOException? = null
+    var failure: IOException? = null
     for (profile in profiles) {
         if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException()
         try {
             return verify(profile)
         } catch (e: IOException) {
-            last = e
+            if (e.cancelled()) throw e
+            // A profile without audio doesn't disprove a network failure on another.
+            if (failure == null || failure is YouTubeUnavailable) failure = e
         }
     }
-    throw last ?: YouTubeUnavailable("No playable audio")
+    throw failure ?: YouTubeUnavailable("No playable audio")
 }

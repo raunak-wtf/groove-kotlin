@@ -227,7 +227,11 @@ class PlayerController(
             if (current?.youtubeId != null && controller?.playWhenReady == true &&
                 !container.downloads.isDownloaded(current.id)) {
                 val c = controller
-                if ((autoAdvance || consecutiveSkips > 0) && consecutiveSkips < 3 &&
+                // MediaSession can drop custom exception classes during IPC.
+                val local = PlaybackService.activePlayer?.takeIf { it.currentMediaItem?.mediaId == current.id }
+                    ?.playerError
+                val unavailable = (local ?: error).isUnavailableRecording()
+                if (unavailable && (autoAdvance || consecutiveSkips > 0) && consecutiveSkips < 3 &&
                     c != null && c.hasNextMediaItem() && c.nextMediaItemIndex != c.currentMediaItemIndex) {
                     consecutiveSkips++
                     _state.update { it.copy(error = "Skipped unavailable track · ${current.title}") }
@@ -237,8 +241,11 @@ class PlayerController(
                     return
                 }
                 c?.pause()
+                autoAdvance = false
+                consecutiveSkips = 0
                 _state.update { it.copy(isPlaying = false, isBuffering = false,
-                    error = "Audio unavailable for ${current.title}. Retry or skip this track.") }
+                    error = if (unavailable) "Audio unavailable for ${current.title}. Retry or skip this track."
+                    else "Playback interrupted. Tap play to retry ${current.title}.") }
                 return
             }
             val reason = generateSequence<Throwable>(error) { it.cause }

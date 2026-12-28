@@ -12,6 +12,23 @@ class NativeMusicTest {
     private val audio = AudioFormat("https://fixture.googlevideo.com/audio".toHttpUrl(), 100, 140,
         128000, "Warning", "Addi Kalyan", 180.0, Long.MAX_VALUE, "audio/mp4")
 
+    @Test fun connectionLossDoesNotLaunchAnAlternateSearchOrSkip() {
+        val source = NativeMusic(lookup = { fail("Unexpected search"); emptyList() }) { _, _ ->
+            throw java.net.UnknownHostException()
+        }
+        assertThrows(java.net.UnknownHostException::class.java) { source.resolve(song) }
+    }
+
+    @Test fun sessionOnlyAcceptsNewLinksForSameRecordingAndEncoding() {
+        val pin = RecordingPin()
+        assertTrue(pin.accept("original", audio))
+        assertTrue(pin.accept("original", audio.copy(url = "https://fixture.googlevideo.com/fresh".toHttpUrl())))
+        assertFalse(pin.accept("alternate", audio))
+        assertFalse(pin.accept("original", audio.copy(itag = 251)))
+        assertFalse(pin.accept("original", audio.copy(bytes = audio.bytes + 1)))
+        assertFalse(pin.accept("original", audio.copy(mime = "audio/webm")))
+    }
+
     @Test fun acceptsOnlyMatchingRecordings() {
         assertTrue(sameRecording(song, other))
         assertFalse(sameRecording(song, song))

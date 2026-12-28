@@ -39,7 +39,6 @@ import com.groove.music.GrooveApp
 import com.groove.music.data.PlaybackPriority
 import com.groove.music.MainActivity
 import com.groove.music.R
-import com.groove.music.data.YouTubeUnavailable
 
 @UnstableApi
 class PlaybackService : MediaSessionService() {
@@ -117,9 +116,11 @@ class PlaybackService : MediaSessionService() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(sources, extractors)
                 .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy() {
                     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-                        if (generateSequence<Throwable>(info.exception) { it.cause }.any { it is YouTubeUnavailable })
-                            return C.TIME_UNSET
-                        return super.getRetryDelayMsFor(info)
+                        val defaultDelay = super.getRetryDelayMsFor(info)
+                        if (defaultDelay != C.TIME_UNSET && info.loadEventInfo.dataSpec.uri.scheme == "groove-yt") {
+                            return streamRetryDelay(info.exception, info.errorCount) ?: C.TIME_UNSET
+                        }
+                        return defaultDelay
                     }
                 }))
             .setAudioAttributes(

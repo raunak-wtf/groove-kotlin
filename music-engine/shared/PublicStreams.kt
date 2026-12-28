@@ -3,7 +3,6 @@ package com.groove.music.data
 import com.metrolist.innertubex.InnerTube
 import com.metrolist.innertubex.extraction.*
 import com.metrolist.innertubex.models.response.PlayerResponse.StreamingData.Format
-import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Accept only direct, unprotected media. Player scripts are never downloaded or evaluated here. */
@@ -39,7 +38,13 @@ internal class PublicStreams(api: InnerTube) {
             excludedClients = exclude,
             audioQuality = tier,
         )
-        val result = extract(preferred)
+        // InnerTubeX can signal a missing format by exception as well as by null.
+        val result = try {
+            extract(preferred)
+        } catch (e: StreamResolveException) {
+            if (e.reason != StreamResolveException.Reason.NO_PLAYABLE_STREAM || e.cause != null) throw e
+            null
+        }
             ?: (if (preferred != AudioQuality.AUTO) extract(AudioQuality.AUTO) else null)
             ?: throw YouTubeUnavailable("No public audio")
         return validate(id, result)
