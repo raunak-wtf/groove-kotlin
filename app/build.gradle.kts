@@ -109,7 +109,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     implementation("androidx.browser:browser:1.8.0")
     implementation("androidx.fragment:fragment:1.5.4")
-    implementation("androidx.palette:palette-ktx:1.0.0")
+    implementation("androidx.palette:palette-ktx:1.1.0")
     implementation(libs.tink)
     implementation("androidx.work:work-runtime-ktx:2.11.2")
 
