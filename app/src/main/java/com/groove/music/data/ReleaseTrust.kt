@@ -51,11 +51,11 @@ internal fun ReleaseInfo.matchesIdentity(sdk: Int, pkg: String, code: Long, name
 internal fun File.trustedInstaller(context: Context, release: ReleaseInfo): Boolean = runCatching {
     require(release.trusted() && matchesRelease(release))
     val sdk = Build.VERSION.SDK_INT
-    val flags = if (sdk >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+    val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
     val pkg = requireNotNull(context.packageManager.getPackageArchiveInfo(absolutePath, flags))
-    val code = if (sdk >= 28) pkg.longVersionCode else pkg.versionCode.toLong()
+    val code = if (Build.VERSION.SDK_INT >= 28) pkg.longVersionCode else pkg.versionCode.toLong()
     // Pin the current signer for this OS, never a historical certificate alone.
-    val certificates = if (sdk >= 28) pkg.signingInfo?.apkContentsSigners else pkg.signatures
+    val certificates = if (Build.VERSION.SDK_INT >= 28) pkg.signingInfo?.apkContentsSigners else pkg.signatures
     val signer = requireNotNull(certificates?.singleOrNull())
     val fingerprint = MessageDigest.getInstance("SHA-256").digest(signer.toByteArray())
         .joinToString("") { "%02x".format(it) }

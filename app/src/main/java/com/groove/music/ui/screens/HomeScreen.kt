@@ -48,12 +48,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,12 +72,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.groove.music.data.Artist
 import com.groove.music.data.HomeFeedBundle
 import com.groove.music.data.HomeMix
 import com.groove.music.data.Song
 import com.groove.music.data.YouTubeChip
 import com.groove.music.data.YouTubeHomeFeed
+import com.groove.music.playback.PlayerUiState
 import com.groove.music.ui.LocalGrooveContainer
 import com.groove.music.ui.components.EmptyState
 import com.groove.music.ui.components.GrooveArtwork
@@ -97,17 +103,32 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val baseViews = listOf("For you", "Mixes", "YouTube", "Groove")
 
-@OptIn(ExperimentalMaterial3Api::class)
+internal data class HomePlayback(val currentId: String?, val playing: Boolean)
+internal fun PlayerUiState.homePlayback() = HomePlayback(current?.id, isPlaying)
+private val LocalHomePlayback = compositionLocalOf { HomePlayback(null, false) }
+
 @Composable
 fun HomeScreen() {
+    // One lifecycle-aware collector for the entire feed. Progress ticks don't
+    // need to wake two collectors per visible song or rebuild the shelves.
+    val player = LocalGrooveContainer.current.player
+    val playback by remember(player) {
+        player.state.map { it.homePlayback() }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = HomePlayback(null, false))
+    CompositionLocalProvider(LocalHomePlayback provides playback) {
+        HomeContents()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeContents() {
     val container = LocalGrooveContainer.current
     val session by container.session.session.collectAsState()
-    val scope = rememberCoroutineScope()
     val ui = com.groove.music.ui.LocalUiOptions.current
     var bundle by remember { mutableStateOf<HomeFeedBundle?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -146,7 +167,10 @@ fun HomeScreen() {
     }
 
     LaunchedEffect(session?.token) {
-        runCatching { container.taste.picks() }.onSuccess { taste = it }
+        // Reading the search history and ranking the candidates can be expensive on a cold start.
+        taste = withContext(Dispatchers.IO) {
+            com.groove.music.data.optionalFeed { container.taste.picks() }.orEmpty()
+        }
     }
 
     LaunchedEffect(selectedChip) {
@@ -451,12 +475,15 @@ private fun HomeChips(
 private fun SpotlightCarousel(songs: List<Song>) {
     val pager = rememberPagerState(pageCount = { songs.size })
     val interval = com.groove.music.ui.LocalUiOptions.current.carouselMs
-    LaunchedEffect(songs.size, interval) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, songs.size, interval) {
         if (songs.size <= 1) return@LaunchedEffect
-        while (isActive) {
-            delay(interval.toLong())
-            if (!pager.isScrollInProgress) {
-                runCatching { pager.animateScrollToPage((pager.currentPage + 1).mod(songs.size)) }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                delay(interval.toLong())
+                if (!pager.isScrollInProgress) {
+                    runCatching { pager.animateScrollToPage((pager.currentPage + 1).mod(songs.size)) }
+                }
             }
         }
     }
@@ -608,11 +635,8 @@ private fun SongGridSection(
 
 @Composable
 private fun HomeListTile(song: Song, queue: List<Song>, modifier: Modifier = Modifier) {
-    val player = LocalGrooveContainer.current.player
     val (playing, toggle) = trackControl(song, queue)
-    val current by remember(player, song.id) {
-        player.state.map { it.current?.id == song.id }.distinctUntilChanged()
-    }.collectAsState(initial = false)
+    val current = LocalHomePlayback.current.currentId == song.id
     Surface(
         onClick = toggle,
         shape = RoundedCornerShape(16.dp),
@@ -965,9 +989,8 @@ private fun MixDetailSheet(mix: HomeMix, onDismiss: () -> Unit) {
 @Composable
 private fun trackControl(song: Song, queue: List<Song>): Pair<Boolean, () -> Unit> {
     val player = LocalGrooveContainer.current.player
-    val playing by remember(player, song.id) {
-        player.state.map { it.current?.id == song.id && it.isPlaying }.distinctUntilChanged()
-    }.collectAsState(initial = false)
+    val playback = LocalHomePlayback.current
+    val playing = playback.currentId == song.id && playback.playing
     return playing to {
         if (player.state.value.current?.id == song.id) player.togglePlayPause()
         else player.playSong(song, queue)

@@ -63,6 +63,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,7 +116,7 @@ import kotlin.math.max
 fun NowPlayingSheet(initialPage: String, onDismiss: () -> Unit, onCreated: (String) -> Unit) {
     val container = LocalGrooveContainer.current
     val player = container.player
-    val state by player.state.collectAsState()
+    val state by player.state.collectAsStateWithLifecycle()
     val song = state.current
     if (song == null) {
         LaunchedEffect(Unit) { onDismiss() }

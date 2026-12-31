@@ -75,7 +75,8 @@ class PlayerController(
     private var songs: List<Song> = emptyList()
     private var lastCountedId: String? = null
     private var previousMediaId: String? = null
-    private var radioLoading = false
+    private var manualRadioLoading = false
+    private val autoplayRequests = AutoplayRequests()
     private var clearedQueue: List<Song>? = null
     private val _timer = MutableStateFlow<SleepTimer>(SleepTimer.Off)
     internal val timer: StateFlow<SleepTimer> = _timer
@@ -130,11 +131,11 @@ class PlayerController(
     internal suspend fun queueRadio(): Int {
         val c = controller ?: return 0
         val seed = state.value.current ?: return 0
-        if (inJam || radioLoading) return 0
+        if (inJam || manualRadioLoading || autoplayRequests.loading) return 0
         val original = songs
         val index = c.currentMediaItemIndex
         val local = offline
-        radioLoading = true
+        manualRadioLoading = true
         try {
             val candidates = when {
                 local -> container.downloads.downloads.value.values.map { it.song }
@@ -155,7 +156,7 @@ class PlayerController(
             persist()
             return picks.size
         } finally {
-            radioLoading = false
+            manualRadioLoading = false
         }
     }
 
@@ -168,6 +169,7 @@ class PlayerController(
 
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            autoplayRequests.changeTrack()
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
                 listening.finish(false)
                 lastCountedId = null
@@ -222,10 +224,11 @@ class PlayerController(
             _state.update { it.copy(speed = playbackParameters.speed) }
         }
 
+        @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
         override fun onPlayerError(error: PlaybackException) {
             val current = state.value.current
             if (current?.youtubeId != null && controller?.playWhenReady == true &&
-                !container.downloads.isDownloaded(current.id)) {
+                (!container.downloads.isDownloaded(current.id) || container.downloads.wasStreamed(current.id))) {
                 val c = controller
                 // MediaSession can drop custom exception classes during IPC.
                 val local = PlaybackService.activePlayer?.takeIf { it.currentMediaItem?.mediaId == current.id }
@@ -361,7 +364,7 @@ class PlayerController(
         val restored = settings.restoredPosition(saved.positionMs).coerceAtLeast(0L)
         c.setMediaItems(items, index, restored)
         // Restore a paused queue without opening a network stream during startup.
-        if (local != null || songs[index].youtubeId == null || container.downloads.isDownloaded(songs[index].id)) c.prepare()
+        if (local != null || container.downloads.isDownloaded(songs[index].id)) c.prepare()
         previousMediaId = songs.getOrNull(index)?.id
         _state.update {
             it.copy(
@@ -649,6 +652,7 @@ class PlayerController(
     }
 
     fun clear() {
+        autoplayRequests.changeTrack()
         listening.finish(false)
         listening.generated.clear()
         pending = null
@@ -729,9 +733,10 @@ class PlayerController(
         val now = System.currentTimeMillis()
         if (c.isPlaying) {
             val index = c.currentMediaItemIndex
-            if (settings.autoplay.value && !radioLoading && !inJam && songs.isNotEmpty() &&
+            if (settings.autoplay.value && autoplayRequests.canPrefetch && !manualRadioLoading &&
+                !offline && !inJam && songs.isNotEmpty() && songs.getOrNull(index)?.youtubeId == null &&
                 timer.value != SleepTimer.TrackEnd && songs !== clearedQueue &&
-                index == songs.lastIndex && duration > 0 && position > duration - 15_000
+                !c.hasNextMediaItem() && duration > 0 && position > duration - 15_000
             ) {
                 scope.launch { extendRadio(resume = false) }
             }
@@ -854,19 +859,20 @@ class PlayerController(
     }
 
     private suspend fun extendRadio(resume: Boolean) {
-        if (offline || radioLoading || inJam || songs === clearedQueue || timer.value == SleepTimer.TrackEnd) return
+        if (offline || manualRadioLoading || inJam || songs === clearedQueue || timer.value == SleepTimer.TrackEnd) return
         val c = controller ?: return
         val current = _state.value.current ?: return
-        if (songs.isEmpty() || current.youtubeId != null) return
-        radioLoading = true
+        if (songs.isEmpty() || current.youtubeId != null || c.hasNextMediaItem()) return
+        val request = autoplayRequests.begin(resume) ?: return
         try {
             val picks = api.recommendations(
                 limit = 10,
                 exclude = songs.filter { it.youtubeId == null }.takeLast(100).map { it.id },
                 seed = current.id,
             )
-            if (offline || inJam || songs === clearedQueue || timer.value == SleepTimer.TrackEnd ||
-                (resume && !c.playWhenReady) || current.id != _state.value.current?.id) return
+            if (!autoplayRequests.current(request) || c !== controller || !settings.autoplay.value ||
+                offline || inJam || songs === clearedQueue || timer.value == SleepTimer.TrackEnd ||
+                !c.playWhenReady || c.hasNextMediaItem() || current.id != _state.value.current?.id) return
             val existing = songs.map { it.id }.toSet()
             val fresh = picks.filter { it.id !in existing }
             if (fresh.isEmpty()) return
@@ -875,7 +881,7 @@ class PlayerController(
             c.addMediaItems(fresh.map(::mediaItem))
             songs = songs + fresh
             _state.update { it.copy(queue = songs) }
-            if (resume) {
+            if (request.resume) {
                 c.seekToDefaultPosition(oldSize)
                 c.prepare()
                 c.play()
@@ -884,7 +890,7 @@ class PlayerController(
         } catch (_: Exception) {
             // Radio is best-effort; the current queue stays intact.
         } finally {
-            radioLoading = false
+            autoplayRequests.finish(request)
         }
     }
 }

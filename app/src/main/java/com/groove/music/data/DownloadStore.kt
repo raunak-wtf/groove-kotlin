@@ -6,18 +6,33 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.await
 import androidx.work.workDataOf
 import java.io.File
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+
+/** Only reconcile requests that were already present before the scheduler query. */
+internal fun interruptedDownloads(
+    restored: Map<String, *>,
+    current: Map<String, *>,
+    queuedSongs: Set<String>,
+    activeJobs: Set<String>,
+): List<String> = restored.keys.filter { songId ->
+    val job = restored[songId]
+    current.containsKey(songId) && current[songId] == job &&
+        (songId !in queuedSongs || job !is String || job !in activeJobs)
+}
 
 /** Native-only offline downloads stored in app-private storage. */
 class DownloadStore(
@@ -36,11 +51,15 @@ class DownloadStore(
     private val jobs = context.getSharedPreferences("offline_jobs$suffix", Context.MODE_PRIVATE)
     // Keep large metadata out of WorkManager's size-limited input Data.
     private val pending = context.getSharedPreferences("offline_pending$suffix", Context.MODE_PRIVATE)
-    private val _queued = MutableStateFlow(jobs.all.keys.mapNotNull { id ->
-        pending.getString(id, null)?.let { raw ->
-            runCatching { id to json.decodeFromString(Song.serializer(), raw) }.getOrNull()
-        }
-    }.toMap())
+    private val _queued = MutableStateFlow(restoreQueue())
+
+    private fun restoreQueue(): Map<String, Song> = jobs.all.keys.mapNotNull { id ->
+        runCatching {
+            val raw = pending.getString(id, null) ?: return@mapNotNull null
+            val song = json.decodeFromString(Song.serializer(), raw)
+            if (song.id == id) id to song else null
+        }.getOrNull()
+    }.toMap()
     val queued: StateFlow<Map<String, Song>> = _queued
     private val _progress = MutableStateFlow(_queued.value.keys.associateWith { 0 })
     val progress: StateFlow<Map<String, Int>> = _progress
@@ -48,9 +67,32 @@ class DownloadStore(
     private val _errors = MutableStateFlow<Map<String, String>>(emptyMap())
     val errors: StateFlow<Map<String, String>> = _errors
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     init {
+        // A process death can leave a preference entry without a WorkManager request.
+        // Take the snapshot before callers can enqueue, then query this owner's jobs once.
+        val restored = jobs.all
+        if (restored.isNotEmpty()) scope.launch {
+            val active = try {
+                WorkManager.getInstance(context).getWorkInfosByTagFlow(TAG + suffix).first()
+                    .filterNot { it.state.isFinished }.mapTo(hashSetOf()) { it.id.toString() }
+            } catch (_: Exception) {
+                // A failed scheduler query is not evidence that a download was lost.
+                return@launch
+            }
+            synchronized(this@DownloadStore) {
+                val lost = interruptedDownloads(restored, jobs.all, _queued.value.keys, active)
+                if (lost.isEmpty()) return@synchronized
+                jobs.edit().apply { lost.forEach { remove(it) } }.apply()
+                pending.edit().apply { lost.forEach { remove(it) } }.apply()
+                _queued.update { it - lost }
+                _progress.update { it - lost }
+                _errors.update { it + lost.associateWith { "Download interrupted. Tap Download to retry." } }
+            }
+        }
         // Convert existing app-private downloads without re-fetching the songs.
-        CoroutineScope(Dispatchers.IO).launch {
+        scope.launch {
             for (entry in downloads.value.values) {
                 val source = File(entry.filePath)
                 if (source.extension != "audio") continue
@@ -130,8 +172,23 @@ class DownloadStore(
         _queued.update { it + (song.id to song) }
         _errors.update { it - song.id }
         _progress.update { it + (song.id to 0) }
-        WorkManager.getInstance(context)
-            .enqueueUniqueWork(workName(song.id), ExistingWorkPolicy.REPLACE, request)
+        // Submit in order with cancellation, but await the database write off the UI thread.
+        val failure = "Couldn’t queue the download. Please try again."
+        val operation = try {
+            WorkManager.getInstance(context)
+                .enqueueUniqueWork(workName(song.id), ExistingWorkPolicy.REPLACE, request)
+        } catch (_: Exception) {
+            fail(song.id, request.id, failure)
+            return
+        }
+        scope.launch {
+            try {
+                operation.await()
+            } catch (_: Exception) {
+                // fail checks the UUID so a delayed failure cannot cancel a newer request.
+                fail(song.id, request.id, failure)
+            }
+        }
     }
 
     @Synchronized

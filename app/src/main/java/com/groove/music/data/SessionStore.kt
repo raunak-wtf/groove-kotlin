@@ -15,6 +15,9 @@ import kotlinx.serialization.json.Json
 
 data class Session(val token: String, val user: User)
 
+internal fun Session.acceptsProfile(requested: Session, incoming: User) =
+    this == requested && user.id == incoming.id && user != incoming
+
 /** Persists the bearer session token encrypted with an Android Keystore key. */
 class SessionStore(
     context: Context,
@@ -41,7 +44,7 @@ class SessionStore(
 
     fun token(): String? = _session.value?.token
 
-    fun save(token: String, user: User) {
+    @Synchronized fun save(token: String, user: User) {
         val encrypted = runCatching { encrypt(token) }.getOrNull()
         if (encrypted == null) {
             prefs.edit().clear().apply()
@@ -55,13 +58,15 @@ class SessionStore(
         _session.value = Session(token, user)
     }
 
-    fun updateUser(user: User) {
+    @Synchronized fun updateUser(requested: Session, user: User) {
         val current = _session.value ?: return
+        if (!current.acceptsProfile(requested, user)) return
         prefs.edit().putString("user", json.encodeToString(User.serializer(), user)).apply()
         _session.value = current.copy(user = user)
     }
 
-    fun clear() {
+    @Synchronized fun clear(expectedToken: String) {
+        if (_session.value?.token != expectedToken) return
         prefs.edit().clear().apply()
         _session.value = null
     }

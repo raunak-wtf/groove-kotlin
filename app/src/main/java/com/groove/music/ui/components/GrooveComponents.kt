@@ -56,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -656,7 +657,7 @@ fun MiniPlayer(onExpand: () -> Unit, onQueue: (() -> Unit)? = null) {
     val ui = com.groove.music.ui.LocalUiOptions.current
     val container = LocalGrooveContainer.current
     val player = container.player
-    val state by player.state.collectAsState()
+    val state by player.state.collectAsStateWithLifecycle()
     val dynamic by container.settings.dynamicColor.collectAsState()
     val current = state.current ?: return
     val tint = rememberArtworkAccent(current, dynamic) ?: GroovePrimary

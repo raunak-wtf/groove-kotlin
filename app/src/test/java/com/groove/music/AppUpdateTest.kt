@@ -3,6 +3,9 @@ package com.groove.music
 import com.groove.music.data.isNewerRelease
 import com.groove.music.data.parseRelease
 import com.groove.music.data.shouldOffer
+import com.groove.music.data.UpdateState
+import com.groove.music.data.keepInstaller
+import com.groove.music.data.updateProgressChanged
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -36,6 +39,23 @@ class AppUpdateTest {
         assertTrue(isNewerRelease(25, 24))
         assertFalse(isNewerRelease(25, 25))
         assertFalse(isNewerRelease(24, 25))
+    }
+
+    @Test fun aReadyInstallerCannotHideTheNextFix() {
+        val info = parseRelease(payload)!!
+        val ready = UpdateState.Ready(info, java.io.File("test.apk"))
+        assertTrue(ready.keepInstaller(info))
+        assertTrue(ready.keepInstaller(info.copy(versionCode = 24)))
+        assertFalse(ready.keepInstaller(info.copy(versionCode = 26)))
+        assertFalse(ready.keepInstaller(info.copy(sha256 = "0".repeat(64))))
+    }
+
+    @Test fun updateProgressOnlyPublishesVisiblePercentageChanges() {
+        val size = 25_501_358L
+        val updates = (0L until size step 8192).count { previous ->
+            updateProgressChanged(previous, minOf(size, previous + 8192), size)
+        }
+        assertEquals(100, updates)
     }
 
     @Test fun upgradeFrom026OfferedDespiteEarlierDismissal() {

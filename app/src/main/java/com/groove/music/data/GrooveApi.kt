@@ -52,7 +52,7 @@ class GrooveInterceptor(private val sessionStore: SessionStore) : Interceptor {
             return chain.proceed(original.newBuilder().removeHeader("Authorization").build())
         }
         val builder = original.newBuilder()
-            .header("User-Agent", "Groove-Android/0.1 (Android ${Build.VERSION.RELEASE})")
+            .header("User-Agent", "Groove-Android/${com.groove.music.BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})")
             .header("Accept", "application/json")
             .header("Origin", origin.toString().trimEnd('/'))
         val token = sessionStore.token()
@@ -65,7 +65,7 @@ class GrooveInterceptor(private val sessionStore: SessionStore) : Interceptor {
             builder.build().header("Authorization") == "Bearer $token" &&
             !path.contains("/api/auth/sign-") && path != "/api/auth/link-social"
         ) {
-            sessionStore.clear()
+            sessionStore.clear(token)
         }
         return response
     }
@@ -92,13 +92,12 @@ class GrooveApi(
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
         try {
-            client.newCall(request).execute().use { response ->
-                val body = response.body.string()
-                if (!response.isSuccessful) {
-                    throw ApiException(response.code, parseError(body, response.code))
-                }
-                return@withContext body
-            }
+            val call = client.newCall(request)
+            // Release sockets when a screen leaves. Let submitted writes finish.
+            val (code, body) = if (request.method == "GET") call.readCatalogBody()
+                else call.execute().use { it.code to it.body.string() }
+            if (code !in 200..299) throw ApiException(code, parseError(body, code))
+            body
         } catch (e: ApiException) {
             throw e
         } catch (e: IOException) {
@@ -123,7 +122,8 @@ class GrooveApi(
     private fun request(path: String): Request.Builder =
         Request.Builder().url("$baseUrl$path")
 
-    private inline fun <reified T> decode(body: String): T = json.decodeFromString<T>(body)
+    private suspend inline fun <reified T> decode(body: String): T =
+        withContext(Dispatchers.Default) { json.decodeFromString<T>(body) }
 
     internal suspend fun signInOptions(): SignInOptions =
         decode(execute(request("/api/auth-options").build()))
@@ -218,19 +218,21 @@ class GrooveApi(
     }
 
     suspend fun me(): User {
-        val text = execute(request("/api/me").build())
-        val user = decode<MeResponse>(text).user
-        sessionStore.updateUser(user)
+        val current = sessionStore.session.value ?: throw ApiException(401, "Sign in again")
+        val user = fetchMe(current.token)
+        sessionStore.updateUser(current, user)
         return user
     }
 
     suspend fun signOut() {
+        val token = sessionStore.token() ?: return
         runCatching {
             withContext(Dispatchers.IO) {
-                client.newCall(request("/api/auth/sign-out").post("{}".toRequestBody(jsonMedia)).build()).execute().close()
+                client.newCall(request("/api/auth/sign-out").header("Authorization", "Bearer $token")
+                    .post("{}".toRequestBody(jsonMedia)).build()).execute().close()
             }
         }
-        sessionStore.clear()
+        sessionStore.clear(token)
     }
 
     private suspend inline fun <reified T> catalog(path: String): T = withContext(Dispatchers.Default) {
@@ -389,7 +391,7 @@ class GrooveApi(
         val response = decode<ChatProfileResponse>(execute(request))
         val identity = response.user
         if (identity != null && identity.id == current.user.id && sessionStore.session.value == current) {
-            sessionStore.updateUser(current.user.copy(name = identity.name, image = identity.image))
+            sessionStore.updateUser(current, current.user.copy(name = identity.name, image = identity.image))
         }
         return response.profile
     }
@@ -477,9 +479,9 @@ class GrooveApi(
         call.execute().use { if (!it.isSuccessful) throw IOException("Could not mark as read") }
     }
 
-    suspend fun markChatRead(conversationId: String) {
+    suspend fun markChatRead(conversationId: String, through: String) {
         execute(request("/api/chat/conversations/$conversationId/read")
-            .post("{}".toRequestBody(jsonMedia)).build())
+            .post(json.encodeToString(mapOf("through" to through)).toRequestBody(jsonMedia)).build())
     }
 
     suspend fun sendChatTyping(conversationId: String) {

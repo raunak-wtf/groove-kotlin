@@ -166,7 +166,9 @@ fun GrooveRoot() {
             }
         }
         LaunchedEffect(session == null) {
-            if (session == null) container.player.clear()
+            // An unauthenticated cold start has no player to stop. Avoid creating
+            // a media service connection and progress ticker just to clear it.
+            if (session == null) container.activePlayer()?.clear() ?: container.settings.clearPlayerState()
         }
         GrooveTheme(themeMode = theme) {
             val window = LocalActivity.current?.window

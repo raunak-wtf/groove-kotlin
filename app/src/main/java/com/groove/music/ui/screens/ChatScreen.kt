@@ -751,10 +751,17 @@ private fun ChatThread(conversationId: String, onBack: () -> Unit) {
             if (fresh.typing.isNotEmpty()) typingEpoch++
             lastCursor = fresh.cursor
             reconnecting = false
-            val incoming = messages.lastOrNull { it.userId != session?.user?.id }?.id
+            val incoming = messages.lastOrNull { it.userId != owner }?.id
             if (incoming != null && incoming != readThrough &&
                 lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                api.markChatRead(conversationId)
+                try {
+                    api.markChatRead(conversationId, incoming)
+                } catch (e: ApiException) {
+                    // A message can expire between fetching it and sending its receipt.
+                    // Reconcile the page before treating a missing marker as a lost chat.
+                    if (e.status == 404) return@withLock false
+                    throw e
+                }
                 readThrough = incoming
             }
             true

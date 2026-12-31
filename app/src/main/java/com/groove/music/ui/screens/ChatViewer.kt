@@ -25,6 +25,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.*
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.media3.common.*
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -156,7 +157,9 @@ private fun ChatPlayback(uri: Uri, mime: String, failed: () -> Unit) {
     val audio = mime.startsWith("audio/")
     val player = remember(uri) {
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(container.api.client)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(
+                DefaultDataSource.Factory(context, OkHttpDataSource.Factory(container.api.client))
+            ))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .build().apply {

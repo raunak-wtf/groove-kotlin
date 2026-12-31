@@ -52,6 +52,14 @@ internal fun isNewerRelease(remote: Int, installed: Int): Boolean = remote > ins
 internal fun shouldOffer(remote: Int, installed: Int, dismissed: Int, manual: Boolean) =
     isNewerRelease(remote, installed) && (manual || remote != dismissed)
 
+/** A downloaded installer stays usable while checks run, until a newer one is offered. */
+internal fun UpdateState.keepInstaller(remote: ReleaseInfo) = this is UpdateState.Ready &&
+    (info.versionCode > remote.versionCode ||
+        (info.versionCode == remote.versionCode && info.sha256 == remote.sha256))
+
+internal fun updateProgressChanged(previous: Long, read: Long, total: Long) =
+    read * 100 / total > previous * 100 / total
+
 class AppUpdate(private val context: Context, private val baseUrl: String) {
     internal val ui = UiUpdates(context.getSharedPreferences("ui_updates", Context.MODE_PRIVATE))
     private val prefs = context.getSharedPreferences("app_update", Context.MODE_PRIVATE)
@@ -90,7 +98,6 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
             val app = context.applicationContext as GrooveApp
             if (app.connectivity.offline) return@withLock "Go online to check for updates"
             if (_states.value is UpdateState.Downloading) return@withLock "Update downloading"
-            if (_states.value is UpdateState.Ready) return@withLock "Update ready to install"
             val now = android.os.SystemClock.elapsedRealtime()
             if (!manual && lastSuccess?.let { now - it < 60_000 } == true) return@withLock ""
             try {
@@ -103,13 +110,14 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
                     parseRelease(body)?.takeIf { it.trusted() }?.also { ui.receive(body) }
                 } ?: return@withLock "Couldn’t check for updates. Try again."
                 lastSuccess = now
-                val saved = prefs.edit().putString("release", Json.encodeToString(info))
-                if (manual) saved.remove("dismissed")
-                saved.apply()
                 withContext(Dispatchers.Main.immediate) {
+                    val current = _states.value
+                    if (current is UpdateState.Downloading) return@withContext "Update downloading"
+                    if (current.keepInstaller(info)) return@withContext "Update ready to install"
+                    val saved = prefs.edit().putString("release", Json.encodeToString(info))
+                    if (manual) saved.remove("dismissed")
+                    saved.apply()
                     when {
-                        _states.value is UpdateState.Downloading -> "Update downloading"
-                        _states.value is UpdateState.Ready -> "Update ready to install"
                         shouldOffer(info.versionCode, BuildConfig.VERSION_CODE, prefs.getInt("dismissed", 0), manual) -> {
                             _states.value = UpdateState.Available(info)
                             "Groove ${info.versionName} is available"
@@ -143,6 +151,7 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
                     return@launch
                 }
                 if (target.exists() && !target.delete()) throw IOException("Cannot replace update")
+                PlaybackPriority.yieldForAudio(6_000)
                 val request = Request.Builder().url("$base${info.apk}").tag(ReleaseInfo::class.java, info).build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
@@ -158,8 +167,12 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
                                 if (count < 0) break
                                 if (read + count > total) throw IOException("Update too large")
                                 output.write(buffer, 0, count)
+                                val previous = read
                                 read += count
-                                _states.value = UpdateState.Downloading(read, total)
+                                if (updateProgressChanged(previous, read, total)) {
+                                    _states.value = UpdateState.Downloading(read, total)
+                                    if (read < total) PlaybackPriority.yieldForAudio(600)
+                                }
                             }
                         }
                     }
@@ -195,8 +208,9 @@ class AppUpdate(private val context: Context, private val baseUrl: String) {
         val ready = _states.value as? UpdateState.Ready ?: return
         if (file != ready.file) return
         scope.launch {
-            if (file.trustedInstaller(context, ready.info)) launchInstaller(file)
-            else _states.compareAndSet(ready, UpdateState.Failed(ready.info, "Update failed verification"))
+            if (!file.trustedInstaller(context, ready.info)) {
+                _states.compareAndSet(ready, UpdateState.Failed(ready.info, "Update failed verification"))
+            } else if (_states.value == ready) launchInstaller(file)
         }
     }
 
