@@ -111,7 +111,7 @@ dependencies {
     implementation("androidx.fragment:fragment:1.5.4")
     implementation("androidx.palette:palette-ktx:1.0.0")
     implementation(libs.tink)
-    implementation("androidx.work:work-runtime-ktx:2.11.2")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
 
     testImplementation("junit:junit:4.13.2")
 }
